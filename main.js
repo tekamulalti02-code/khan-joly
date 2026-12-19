@@ -226,6 +226,35 @@ await Promise.all([loadModel('hero-rider', 2.6), loadModel('enemy-warrior', 2.0)
 const heroVisual = spawnModel('hero-rider');
 player.add(heroVisual);
 
+// Companion warrior: joins from level 3 (after the 2nd stage), rides beside the hero
+// and once per level takes a hit in the hero's place.
+const COMPANION_FROM = 3;
+const companion = new THREE.Group();
+const companionVisual = spawnModel('hero-rider');
+companionVisual.traverse(o => {
+  if (o.isMesh && o.material) {
+    o.material = Array.isArray(o.material) ? o.material.map(m => m.clone()) : o.material.clone();
+    (Array.isArray(o.material) ? o.material : [o.material]).forEach(m => m.color && m.color.multiply(new THREE.Color(1.0, 0.78, 0.62)));
+  }
+});
+companionVisual.scale.multiplyScalar(0.96);
+companion.add(companionVisual);
+{ // small blue-gold banner on a spear so the companion stands out
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 2.2, 6), new THREE.MeshStandardMaterial({ color: 0x5a3a1a }));
+  pole.position.set(0.45, 2.6, 0.2);
+  const flag = new THREE.Mesh(new THREE.PlaneGeometry(0.7, 0.45), new THREE.MeshStandardMaterial({ color: 0x1e8fd0, emissive: 0x0a3050, side: THREE.DoubleSide }));
+  flag.position.set(0.8, 3.45, 0.2);
+  const sunM = new THREE.Mesh(new THREE.CircleGeometry(0.1, 12), new THREE.MeshBasicMaterial({ color: 0xffd040, side: THREE.DoubleSide }));
+  sunM.position.set(0.8, 3.45, 0.21);
+  companion.add(pole, flag, sunM);
+  companion.userData.flag = flag;
+}
+companion.visible = false;
+scene.add(companion);
+let companionX = 0;
+let companionShield = false;
+let companionFlash = 0;
+
 // Decorative yurts along roadside
 const decoYurts = [];
 for (let i = 0; i < 6; i++) {
@@ -328,6 +357,9 @@ function beginLevel() {
   stopping = false;
   activeScenario = null;
   turnsDone = 0;
+  companion.visible = level >= COMPANION_FROM;
+  companionShield = companion.visible;
+  companionX = playerX + 2;
   applyLevelLook();
   updateScore();
   showScreen(null);
@@ -339,7 +371,8 @@ function beginLevel() {
   clearTimeout(beginLevel.hintT);
   beginLevel.hintT = setTimeout(() => { $('hint').style.display = 'none'; }, 9000);
   musicOn(true);
-  showWarn(`${LEVELS[level - 1].era}: ${LEVELS[level - 1].khan}`, 2);
+  if (level === COMPANION_FROM) showWarn('Саған серік батыр қосылды! Ол бір соққыны өзіне алады.', 3.2);
+  else showWarn(`${LEVELS[level - 1].era}: ${LEVELS[level - 1].khan}`, 2);
   running = true;
 }
 function startGame() {
@@ -648,6 +681,14 @@ function updateProgress() {
 
 // ---------- Collision & rules ----------
 function loseHeart() {
+  if (companionShield) {
+    companionShield = false;
+    companionFlash = 1.2;
+    hurtTimer = 1.2;
+    play(sfxHit);
+    showWarn('Серігің сені қорғап қалды!', 1.6);
+    return;
+  }
   hearts--;
   hurtTimer = 1.2;
   play(sfxHit);
@@ -873,7 +914,19 @@ renderer.setAnimationLoop(time => {
   player.rotation.y = Math.PI + turnLean + THREE.MathUtils.clamp((prevX - playerX) / Math.max(dt, 0.001) * 0.04, -0.4, 0.4);
   player.rotation.z = (playerX - targetX) * 0.08;
   player.rotation.x = isJumping ? -jumpVel * 0.02 : 0;
-  heroVisual.visible = hurtTimer <= 0 || Math.floor(t * 12) % 2 === 0;
+  heroVisual.visible = hurtTimer <= 0 || companionFlash > 0 || Math.floor(t * 12) % 2 === 0;
+  if (companion.visible) {
+    // Ride on the free side of the hero, a little behind.
+    const side = playerX > 1 ? -1 : 1;
+    companionX = THREE.MathUtils.damp(companionX, playerX + side * 1.9, 4, dt);
+    const g2 = running && !isJumping ? Math.abs(Math.sin(t * 9 + 1.3)) * 0.12 : 0;
+    companion.position.set(companionX, g2, 1.6);
+    companion.rotation.y = player.rotation.y;
+    companion.rotation.z = player.rotation.z * 0.6;
+    companion.userData.flag.rotation.y = Math.sin(t * 7) * 0.25;
+    if (companionFlash > 0) companionFlash -= dt;
+    companionVisual.visible = companionFlash <= 0 || Math.floor(t * 12) % 2 === 0;
+  }
   updateDust(dt);
   updateMixers(dt);
 
