@@ -66,6 +66,27 @@ addEventListener('resize', resize);
 resize();
 
 // ---------- Textures & ground ----------
+// On iPhone (Claude app) images that WebGL loads straight from the server can fail,
+// so every texture is shipped inside a small .js module and turned into a local blob: URL.
+const TEX_FILES = ['assets/gold-coin.webp', 'assets/grass-tile.webp', 'assets/road-tile.webp', 'assets/steppe-sky.webp',
+  ...['hero-rider', 'enemy-warrior', 'royal-yurt', 'steppe-rock', 'arystan'].flatMap(n => [`assets/models/${n}-tex0.webp`, `assets/models/${n}-tex1.webp`])];
+const blobURLs = new Map();
+THREE.DefaultLoadingManager.setURLModifier(u => blobURLs.get(u.replace(/^\.\//, '')) || u);
+async function loadTexModule(path) {
+  try {
+    const mod = await import(`./${path}.js`);
+    const bin = Uint8Array.from(atob(mod.default), c => c.charCodeAt(0));
+    blobURLs.set(path, URL.createObjectURL(new Blob([bin], { type: 'image/webp' })));
+  } catch (e) {
+    console.error('texture', path, e);
+  }
+}
+{
+  let n = 0;
+  const show = () => { $('startBtn').textContent = `ЖҮКТЕЛУДЕ… суреттер ${n}/${TEX_FILES.length}`; window.__loadStage = `Суреттер: ${n}/${TEX_FILES.length}.`; };
+  show();
+  await Promise.all(TEX_FILES.map(f => loadTexModule(f).finally(() => { n++; show(); })));
+}
 const texLoader = new THREE.TextureLoader();
 function tile(url, rx, ry) {
   const t = texLoader.load(url);
@@ -144,8 +165,11 @@ const gltfLoader = new GLTFLoader();
 // The .glb models are stored as base64 inside .js modules (the page host cannot serve
 // .glb files); their textures sit next to them as .webp files.
 const ORIGINAL_CIB = window.createImageBitmap;
+const modelStage = {};
 async function loadGlb(name) {
+  modelStage[name] = 'файл';
   const mod = await import(`./assets/models/${name}.glb.js`);
+  modelStage[name] = 'өңдеу';
   const bin = Uint8Array.from(atob(mod.default), c => c.charCodeAt(0));
   // Force plain <img> texture loading: the ImageBitmap path can hang inside
   // phone app web views (they don't report themselves as Safari).
@@ -172,12 +196,12 @@ function fit(obj, height) {
 }
 async function loadModel(name, height) {
   try {
-    const g = await withTimeout(loadGlb(name), 20000);
+    const g = await withTimeout(loadGlb(name), 60000);
     models[name] = fit(g.scene, height);
     models[name].userData.anims = g.animations || [];
   } catch (e) {
     console.error('model', name, e);
-    if (window.__showErr) window.__showErr(`Модель жүктелмеді (${name}): ${e && e.message}`);
+    if (window.__showErr) window.__showErr(`Модель жүктелмеді (${name}, ${modelStage[name] || '?'}): ${e && e.message}`);
     models[name] = null;
   }
 }
@@ -219,10 +243,12 @@ function updateMixers(dt) {
 const player = new THREE.Group();
 scene.add(player);
 let modelsLoaded = 0;
-const showLoad = () => { $('startBtn').textContent = `ЖҮКТЕЛУДЕ… ${modelsLoaded}/5`; window.__loadStage = `Модельдер: ${modelsLoaded}/5.`; };
+const showLoad = () => { $('startBtn').textContent = `ЖҮКТЕЛУДЕ… ${modelsLoaded}/4`; window.__loadStage = `Модельдер: ${modelsLoaded}/4.`; };
 showLoad();
 const loadCount = p => p.finally(() => { modelsLoaded++; showLoad(); });
-await Promise.all([loadModel('hero-rider', 2.6), loadModel('enemy-warrior', 2.0), loadModel('royal-yurt', 7), loadModel('steppe-rock', 1.1), loadModel('arystan', 1.75)].map(loadCount));
+await Promise.all([loadModel('hero-rider', 2.6), loadModel('enemy-warrior', 2.0), loadModel('royal-yurt', 7), loadModel('steppe-rock', 1.1)].map(loadCount));
+// The walking hero is only needed at the yurt, so it loads in the background.
+const arystanReady = loadModel('arystan', 1.75);
 
 const heroVisual = spawnModel('hero-rider');
 player.add(heroVisual);
@@ -260,14 +286,18 @@ restHorse.group.scale.multiplyScalar(1.05);
 restHorse.group.visible = false;
 scene.add(restHorse.group);
 const walker = new THREE.Group();
-const walkerVisual = models['arystan'] ? SkeletonUtils.clone(models['arystan']) : fallback('hero-rider');
-walker.add(walkerVisual);
 walker.visible = false;
 scene.add(walker);
-const walkerMixer = new THREE.AnimationMixer(walkerVisual);
-const wClip = n => models['arystan'] && models['arystan'].userData.anims.find(a => a.name === n);
-const walkAct = wClip('Walk') && walkerMixer.clipAction(wClip('Walk'));
-const idleAct = wClip('Idle') && walkerMixer.clipAction(wClip('Idle'));
+let walkerMixer = { update() {} }, walkAct = null, idleAct = null;
+arystanReady.then(() => {
+  if (!models['arystan']) return;
+  const v = SkeletonUtils.clone(models['arystan']);
+  walker.add(v);
+  walkerMixer = new THREE.AnimationMixer(v);
+  const clip = n => models['arystan'].userData.anims.find(a => a.name === n);
+  if (clip('Walk')) walkAct = walkerMixer.clipAction(clip('Walk'));
+  if (clip('Idle')) idleAct = walkerMixer.clipAction(clip('Idle'));
+});
 let arrive = null;
 let camLift = 0;
 function startArrive(yurt) {
