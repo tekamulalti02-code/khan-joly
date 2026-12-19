@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="kk">
+  <head>
+	<meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Хан жолы</title>
+    <link rel="stylesheet" href="./rosebud/game-defaults.css" />
+    <script src="./rosebud/game-defaults.js" defer></script>
+    <link href="https://fonts.googleapis.com/css2?family=Russo+One&family=Rubik:wght@400;700&display=swap" rel="stylesheet">
+    <script>
+      // Shows load/runtime errors on screen so a phone user can send a screenshot.
+      (function () {
+        function show(m) {
+          var b = document.getElementById('errbox');
+          if (!b) {
+            b = document.createElement('div');
+            b.id = 'errbox';
+            b.style.cssText = 'position:fixed;left:8px;right:8px;bottom:8px;z-index:9999;background:#5a0d0d;color:#fff;font:12px/1.4 monospace;padding:8px;border-radius:8px;white-space:pre-wrap;max-height:35%;overflow:auto;pointer-events:auto';
+            (document.body || document.documentElement).appendChild(b);
+          }
+          b.textContent += m + '\n';
+        }
+        window.__showErr = show;
+        window.addEventListener('error', function (e) {
+          var t = e.target;
+          if (t && t !== window && (t.src || t.href)) { if (!/fonts\.googleapis/.test(t.src || t.href)) show('Файл жүктелмеді: ' + String(t.src || t.href).split('/').slice(-2).join('/')); }
+          else show('Қате: ' + (e.message || e.type) + (e.filename ? ' (' + e.filename.split('/').pop() + ':' + e.lineno + ')' : ''));
+        }, true);
+        window.addEventListener('unhandledrejection', function (e) {
+          var r = e.reason;
+          show('Қате: ' + (r && (r.message || r)) );
+        });
+        setTimeout(function () {
+          if (!window.__gameReady) show('30 секунд өтті, ойын әлі жүктелген жоқ. ' + (window.__loadStage || 'Негізгі код (main.js) іске қосылмады.'));
+        }, 30000);
+      })();
+    </script>
+    <style>
+      html, body, #game-container { width: 100%; height: 100%; margin: 0; padding: 0; background: #2a1a0c; overflow: hidden; }
+      body { touch-action: none; font-family: 'Rubik', sans-serif; color: #fff3d6; }
+      canvas { display: block; }
+      #ui { position: fixed; inset: 0; pointer-events: none; }
+      .hud { position: absolute; top: 8px; left: 8px; right: 8px; display: flex; justify-content: space-between; align-items: flex-start; gap: 6px; }
+      .pill { background: rgba(40,22,8,.8); border: 2px solid #d4a530; border-radius: 12px; padding: 4px 10px; font-size: 13px; }
+      .pill b { font-family: 'Russo One'; color: #ffd56a; font-size: 18px; }
+      #pauseBtn { pointer-events: auto; width: 44px; height: 44px; border-radius: 50%; background: #5a1a10; border: 2px solid #d4a530; color: #ffd56a; font-size: 18px; }
+      #warn { position: absolute; top: 22%; width: 100%; text-align: center; font-family: 'Russo One'; font-size: 22px; color: #ffdf6a; text-shadow: 0 0 8px #a00, 2px 2px 0 #400; display: none; padding: 0 10px; box-sizing: border-box; }
+      .screen { position: absolute; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center; gap: 12px; background: linear-gradient(rgba(20,10,4,.35), rgba(20,10,4,.85)); pointer-events: auto; padding: 16px; box-sizing: border-box; text-align: center; }
+      h1 { font-family: 'Russo One'; font-size: 52px; margin: 0; color: #ffcc4a; text-shadow: 3px 3px 0 #5a2a00, 0 0 20px #000; }
+      h2 { font-family: 'Russo One'; font-size: 28px; margin: 0; color: #ffcc4a; text-shadow: 2px 2px 0 #5a2a00; }
+      .parch { background: #f1ddb0; color: #3a220c; border: 3px solid #b8862a; border-radius: 12px; padding: 12px 14px; max-width: 420px; font-size: 16px; line-height: 1.35; }
+      .btn:disabled { opacity: .75; cursor: wait; }
+      .btn { font-family: 'Russo One'; font-size: 19px; color: #ffe39a; background: linear-gradient(#8a2414, #561008); border: 3px solid #e0b040; border-radius: 30px; padding: 12px 26px; min-height: 48px; cursor: pointer; }
+      .ans { width: 100%; max-width: 420px; font-family: 'Rubik'; font-weight: 700; font-size: 17px; background: #f6e6c0; color: #3a220c; border: 2px solid #b8862a; border-radius: 12px; padding: 12px; min-height: 48px; }
+      .ans.ok { background: #5fbf5a; color: #fff; } .ans.bad { background: #d24a3a; color: #fff; }
+      #khanImg { width: 200px; height: 200px; object-fit: contain; filter: drop-shadow(0 0 12px #000); }
+      .stats { font-size: 16px; line-height: 1.6; }
+      #prog { position: absolute; top: 64px; left: 50%; transform: translateX(-50%); width: min(60%, 360px); height: 10px; background: rgba(40,22,8,.8); border: 2px solid #d4a530; border-radius: 8px; overflow: hidden; }
+      #progFill { height: 100%; width: 0; background: linear-gradient(90deg, #d4a530, #ffd56a); }
+      #bestTitle { font-family: 'Russo One'; color: #ffd56a; font-size: 18px; text-shadow: 2px 2px 0 #5a2a00; min-height: 22px; }
+      #hint { position: absolute; bottom: 18px; width: 100%; text-align: center; font-size: 13px; opacity: .8; }
+    </style>
+  </head>
+  <body>
+    <div id="game-container"></div>
+    <div id="ui">
+      <div class="hud" id="hud" style="display:none">
+        <div class="pill"><span id="lvlName">1-дәуір</span><br><b id="khanName"></b></div>
+        <div class="pill"><b id="score">0</b> ұпай<br><span id="coins">0</span> тиын</div>
+        <div style="text-align:right"><div class="pill" id="hearts">❤❤❤</div><button id="pauseBtn">❚❚</button></div>
+      </div>
+      <div id="prog" style="display:none"><div id="progFill"></div></div>
+      <div id="warn"></div>
+      <div id="hint" style="display:none">Солға/оңға сырғыт — жолақ, жоғары — секіру</div>
+      <div class="screen" id="title" style="display:flex">
+        <h1>ХАН ЖОЛЫ</h1>
+        <div class="parch">Жас батыр, алдыңда ұзақ жол бар. Хандардың сынағынан өтсең, нағыз ел қорғаны боласың!</div>
+        <button class="btn" id="startBtn" disabled>ЖҮКТЕЛУДЕ…</button>
+        <div id="bestTitle"></div>
+      </div>
+      <div class="screen" id="quiz">
+        <img id="khanImg" alt="">
+        <div class="parch" id="quizText"></div>
+        <div id="answers" style="display:flex;flex-direction:column;gap:8px;width:100%;align-items:center"></div>
+        <button class="btn" id="nextBtn" style="display:none">КЕЛЕСІ КЕЗЕҢГЕ ӨТУ</button>
+      </div>
+      <div class="screen" id="pause">
+        <h2>ҮЗІЛІС</h2>
+        <button class="btn" id="resumeBtn">ЖАЛҒАСТЫРУ</button>
+        <button class="btn" id="menuBtn2">БАСТЫ МӘЗІР</button>
+      </div>
+      <div class="screen" id="end">
+        <h2 id="endTitle"></h2>
+        <div class="parch" id="endText"></div>
+        <div class="parch stats" id="endStats"></div>
+        <button class="btn" id="againBtn">ҚАЙТА ОЙНАУ</button>
+        <button class="btn" id="menuBtn">БАСТЫ МӘЗІР</button>
+      </div>
+    </div>
+    <script type="module" src="main.js"></script>
+    
+  </body>
+</html>
