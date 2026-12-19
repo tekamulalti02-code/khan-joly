@@ -2,6 +2,7 @@ import * as THREE from './lib/three.module.js';
 import { GLTFLoader } from './lib/addons/loaders/GLTFLoader.js';
 import * as SkeletonUtils from './lib/addons/utils/SkeletonUtils.js';
 import { LEVELS, SCENARIOS } from './data.js';
+import { makeHorse } from './scenery.js';
 
 const $ = id => document.getElementById(id);
 const LANE_X = [-2.6, 0, 2.6];
@@ -218,17 +219,17 @@ function updateMixers(dt) {
 const player = new THREE.Group();
 scene.add(player);
 let modelsLoaded = 0;
-const showLoad = () => { $('startBtn').textContent = `ЖҮКТЕЛУДЕ… ${modelsLoaded}/4`; window.__loadStage = `Модельдер: ${modelsLoaded}/4.`; };
+const showLoad = () => { $('startBtn').textContent = `ЖҮКТЕЛУДЕ… ${modelsLoaded}/5`; window.__loadStage = `Модельдер: ${modelsLoaded}/5.`; };
 showLoad();
 const loadCount = p => p.finally(() => { modelsLoaded++; showLoad(); });
-await Promise.all([loadModel('hero-rider', 2.6), loadModel('enemy-warrior', 2.0), loadModel('royal-yurt', 7), loadModel('steppe-rock', 1.1)].map(loadCount));
+await Promise.all([loadModel('hero-rider', 2.6), loadModel('enemy-warrior', 2.0), loadModel('royal-yurt', 7), loadModel('steppe-rock', 1.1), loadModel('arystan', 1.75)].map(loadCount));
 
 const heroVisual = spawnModel('hero-rider');
 player.add(heroVisual);
 
-// Companion warrior: joins from level 3 (after the 2nd stage), rides beside the hero
+// Companion warrior: joins from level 2 (after the 1st stage), rides beside the hero
 // and once per level takes a hit in the hero's place.
-const COMPANION_FROM = 3;
+const COMPANION_FROM = 2;
 const companion = new THREE.Group();
 const companionVisual = spawnModel('hero-rider');
 companionVisual.traverse(o => {
@@ -252,6 +253,85 @@ companion.add(companionVisual);
 companion.visible = false;
 scene.add(companion);
 let companionX = 0;
+
+// ---------- Arriving at the khan's yurt: stop, dismount, walk in ----------
+const restHorse = makeHorse(0);
+restHorse.group.scale.multiplyScalar(1.05);
+restHorse.group.visible = false;
+scene.add(restHorse.group);
+const walker = new THREE.Group();
+const walkerVisual = models['arystan'] ? SkeletonUtils.clone(models['arystan']) : fallback('hero-rider');
+walker.add(walkerVisual);
+walker.visible = false;
+scene.add(walker);
+const walkerMixer = new THREE.AnimationMixer(walkerVisual);
+const wClip = n => models['arystan'] && models['arystan'].userData.anims.find(a => a.name === n);
+const walkAct = wClip('Walk') && walkerMixer.clipAction(wClip('Walk'));
+const idleAct = wClip('Idle') && walkerMixer.clipAction(wClip('Idle'));
+let arrive = null;
+let camLift = 0;
+function startArrive(yurt) {
+  running = false;
+  const yp = new THREE.Vector3();
+  yurt.getWorldPosition(yp);
+  arrive = { t: 0, total: 0, phase: 'dismount', door: new THREE.Vector3(yp.x, 0, yp.z + 4.2), hx: playerX };
+  // Clear rocks/coins still on the road so nothing blocks the view.
+  objects = objects.filter(o => { if (o.type === 'yurt') return true; o.mesh.removeFromParent(); return false; });
+  heroVisual.visible = false;
+  restHorse.group.visible = true;
+  restHorse.group.position.set(playerX, 0, 0);
+  restHorse.group.rotation.y = Math.PI;
+  walker.visible = true;
+  walker.scale.setScalar(1);
+  walker.position.set(playerX + 0.9, 1.3, 0.2);
+  walker.rotation.y = Math.PI;
+  if (idleAct) { walkAct && walkAct.stop(); idleAct.reset().play(); }
+  showWarn('Аттан түсіп, ханның ордасына жаяу кір!', 2.2);
+}
+function endArrive() {
+  arrive = null;
+  heroVisual.visible = true;
+  restHorse.group.visible = false;
+  walker.visible = false;
+}
+function updateArrive(dt) {
+  if (!arrive) return;
+  const a = arrive;
+  a.t += dt;
+  a.total += dt;
+  // The horse sidesteps to the left so the hero can be seen walking to the door.
+  const side = Math.min(1, a.total / 1.6);
+  restHorse.group.position.x = a.hx - side * side * (3 - 2 * side) * 2.2;
+  restHorse.group.rotation.y = Math.PI + Math.sin(side * Math.PI) * 0.35;
+  walkerMixer.update(dt);
+  restHorse.update(dt);
+  if (a.phase === 'dismount') {
+    // Swing down from the saddle.
+    const k = Math.min(1, a.t / 0.55);
+    walker.position.x = playerX + 0.6 + k * 0.5;
+    walker.position.y = 1.3 * (1 - k) + Math.sin(k * Math.PI) * 0.35;
+    if (a.t > 0.9) {
+      a.phase = 'walk'; a.t = 0;
+      if (walkAct) { idleAct && idleAct.stop(); walkAct.reset().play(); walkAct.timeScale = 1.1; }
+    }
+  } else if (a.phase === 'walk') {
+    const to = a.door.clone().sub(walker.position);
+    to.y = 0;
+    const d = to.length();
+    if (d < 0.15) { a.phase = 'enter'; a.t = 0; return; }
+    to.normalize();
+    walker.position.addScaledVector(to, Math.min(d, 1.7 * dt));
+    walker.rotation.y = Math.atan2(to.x, to.z);
+  } else if (a.phase === 'enter') {
+    // Step through the door and vanish inside.
+    walker.position.z -= 1.2 * dt;
+    walker.scale.setScalar(Math.max(0.01, 1 - a.t * 1.6));
+    if (a.t > 0.7) { walker.visible = false; a.phase = 'inside'; a.t = 0; }
+  } else if (a.phase === 'inside' && a.t > 0.4) {
+    a.phase = 'quiz';
+    openQuiz();
+  }
+}
 let companionShield = false;
 let companionFlash = 0;
 
@@ -357,6 +437,7 @@ function beginLevel() {
   stopping = false;
   activeScenario = null;
   turnsDone = 0;
+  endArrive();
   companion.visible = level >= COMPANION_FROM;
   companionShield = companion.visible;
   companionX = playerX + 2;
@@ -891,7 +972,7 @@ renderer.setAnimationLoop(time => {
     if (o.type === 'scenario') handleScenario(o);
     else if (o.type === 'yurt') {
       if (o.mesh.position.z > -25) stopping = true;
-      if (o.mesh.position.z > -12 && running) openQuiz();
+      if (o.mesh.position.z > -9 && running && !arrive) startArrive(o.mesh);
     } else if (running) checkCollision(o);
   }
   objects = objects.filter(o => {
@@ -914,7 +995,8 @@ renderer.setAnimationLoop(time => {
   player.rotation.y = Math.PI + turnLean + THREE.MathUtils.clamp((prevX - playerX) / Math.max(dt, 0.001) * 0.04, -0.4, 0.4);
   player.rotation.z = (playerX - targetX) * 0.08;
   player.rotation.x = isJumping ? -jumpVel * 0.02 : 0;
-  heroVisual.visible = hurtTimer <= 0 || companionFlash > 0 || Math.floor(t * 12) % 2 === 0;
+  heroVisual.visible = !arrive && (hurtTimer <= 0 || companionFlash > 0 || Math.floor(t * 12) % 2 === 0);
+  updateArrive(dt);
   if (companion.visible) {
     // Ride on the free side of the hero, a little behind.
     const side = playerX > 1 ? -1 : 1;
@@ -931,10 +1013,12 @@ renderer.setAnimationLoop(time => {
   updateMixers(dt);
 
   // Camera behind horse
-  camera.position.x = THREE.MathUtils.damp(camera.position.x, playerX * 0.6, 5, dt);
-  camera.position.y = 4.2 + playerY * 0.3;
-  camera.position.z = 7.5;
-  camera.lookAt(playerX * 0.4, 1.4, -8);
+  // While arriving at the yurt the camera rises and looks at the door.
+  camLift = THREE.MathUtils.damp(camLift, arrive ? 1 : 0, 2.5, dt);
+  camera.position.x = THREE.MathUtils.damp(camera.position.x, playerX * 0.6 * (1 - camLift) + camLift * 1.2, 5, dt);
+  camera.position.y = 4.2 + playerY * 0.3 + camLift * 2.6;
+  camera.position.z = 7.5 + camLift * 1.5;
+  camera.lookAt(playerX * 0.4 * (1 - camLift), 1.4 - camLift * 0.4, -8);
   sun.position.set(playerX + 10, 25, 10);
   sun.target.position.set(playerX, 0, -5);
 
