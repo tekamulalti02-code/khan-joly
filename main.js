@@ -460,6 +460,7 @@ function applyLevelLook() {
   sun.intensity = level === 4 ? 1.5 : 2.2;
 }
 function beginLevel() {
+  endFinale();
   clearObjects();
   distance = 0;
   nextSpawn = 30;
@@ -483,6 +484,8 @@ function beginLevel() {
   beginLevel.hintT = setTimeout(() => { $('hint').style.display = 'none'; }, 9000);
   musicOn(true);
   if (level === COMPANION_FROM) showWarn('Саған серік батыр қосылды! Ол бір соққыны өзіне алады.', 3.2);
+  else if (level === ALLY_FROM) showWarn('Киіз үйден шыққанда саған қосымша әскер қосылды!', 3.2);
+  else if (level === ALLY_FROM + 1) showWarn('Әскерің көбейді! Енді жоңғарға қарсы аттанамыз!', 3.2);
   else showWarn(`${LEVELS[level - 1].era}: ${LEVELS[level - 1].khan}`, 2);
   running = true;
 }
@@ -646,6 +649,97 @@ function spawnYurt() {
   yurtSpawned = true;
 }
 
+
+// ---------- Allied army (from level 3) and the final battle ----------
+const ALLY_FROM = 3;
+const ALLY_SLOTS = [[-5, 0.6], [5, 0.6], [-6.8, 2.8], [6.8, 2.8], [-5.2, 4.6], [5.2, 4.6],
+  [-8.6, -0.8], [8.6, -0.8], [-7.6, 5.6], [7.6, 5.6], [-10, 2.6], [10, 2.6]];
+const allies = ALLY_SLOTS.map(([ox, oz], i) => {
+  const g = new THREE.Group();
+  g.add(spawnModel('hero-rider'));
+  if (i % 3 === 0) { // every third warrior carries the blue banner
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 2.2, 6), new THREE.MeshStandardMaterial({ color: 0x5a3a1a }));
+    pole.position.set(0.45, 2.6, 0.2);
+    const flag = new THREE.Mesh(new THREE.PlaneGeometry(0.7, 0.45), new THREE.MeshStandardMaterial({ color: 0x1e8fd0, emissive: 0x0a3050, side: THREE.DoubleSide }));
+    flag.position.set(0.8, 3.45, 0.2);
+    g.add(pole, flag);
+  }
+  g.visible = false;
+  scene.add(g);
+  return { g, ox, oz, ph: Math.random() * 6 };
+});
+function allyCount() {
+  if (finale) return allies.length;
+  return level >= 4 ? 12 : level >= ALLY_FROM ? 6 : 0;
+}
+function updateAllies(moving, turnLean) {
+  const n = allyCount();
+  allies.forEach((a, i) => {
+    a.g.visible = i < n;
+    if (!a.g.visible) return;
+    const gallop = moving ? Math.abs(Math.sin(t * 9 + a.ph)) * 0.12 : 0;
+    a.g.position.set(playerX * 0.3 + a.ox, gallop, a.oz - (finale ? finale.charge : 0));
+    a.g.rotation.y = Math.PI + turnLean;
+  });
+}
+
+let finale = null;
+function startFinale() {
+  clearObjects();
+  endArrive();
+  showScreen(null);
+  const g = new THREE.Group();
+  g.position.z = -110;
+  world.add(g);
+  // Three ranks of the enemy army across the whole steppe (kept small for phones).
+  for (let row = 0; row < 3; row++) {
+    for (let i = 0; i < 11; i++) {
+      const e = spawnModel('enemy-warrior', row % 2 ? 'Idle_Shield_Loop' : 'Sword_Idle');
+      e.position.set(-12.5 + i * 2.5 + (row % 2) * 1.25, 0, -row * 2.6);
+      g.add(e);
+    }
+  }
+  for (const x of [-14, -7, 0, 7, 14]) {
+    const pole = new THREE.Mesh(bannerPoleGeo, bannerPoleMat);
+    pole.position.set(x, 1.7, 1.2);
+    const flag = new THREE.Mesh(bannerFlagGeo, bannerFlagMat);
+    flag.position.set(x + 0.62, 3.0, 1.2);
+    g.add(pole, flag);
+  }
+  currentLane = 1;
+  finale = { t: 0, phase: 'ride', army: g, charge: 0 };
+  companion.visible = true;
+  musicOn(true);
+  showWarn('Соңғы шайқас! Жоңғар әскеріне қарсы аттан!', 3);
+}
+function endFinale() {
+  if (!finale) return;
+  finale.army.removeFromParent();
+  finale = null;
+  $('flash').style.opacity = 0;
+}
+function updateFinale(dt, move) {
+  if (!finale) return;
+  const f = finale;
+  f.t += dt;
+  f.army.position.z += move;
+  if (f.phase === 'ride' && f.army.position.z > -19) {
+    f.phase = 'stand'; f.t = 0;
+    showWarn('Алдымызда — жоңғар әскері! Ел үшін, жер үшін — АЛҒА!', 3.4);
+    tone([392, 523, 659], 0.25);
+  } else if (f.phase === 'stand' && f.t > 3.6) {
+    f.phase = 'charge'; f.t = 0;
+    tone([523, 659, 784, 1046], 0.15);
+  } else if (f.phase === 'charge') {
+    f.charge += dt * 7;
+    f.army.position.z += dt * 3;
+    $('flash').style.opacity = Math.max(0, (f.t - 1.0) / 0.8);
+    if (f.t > 1.9) {
+      f.phase = 'done';
+      showVictoryScreen();
+    }
+  }
+}
 
 // ---------- Crossroads: the road really turns right ----------
 // Twice per level an enemy army blocks the road ahead and a side road opens to the right.
@@ -845,7 +939,7 @@ function handleScenario(o) {
 }
 function unlockNextLevel() {
   if (level >= LEVELS.length) {
-    showVictoryScreen();
+    startFinale();
   } else {
     level++;
     beginLevel();
@@ -924,8 +1018,9 @@ function gameOver() {
 function showVictoryScreen() {
   running = false;
   musicOn(false);
-  $('endTitle').textContent = 'ҚҰТТЫҚТАЙМЫЗ!';
-  $('endText').textContent = 'Сен Қазақ хандығының төрт дәуірінен өтіп, нағыз батыр атандың!';
+  $('flash').style.opacity = 0;
+  $('endTitle').textContent = 'СОҒЫСҚА АТТАНДЫҚ!';
+  $('endText').textContent = 'Сен Қазақ хандығының төрт дәуірінен өтіп, батырларыңмен бірге жоңғар әскеріне қарсы ел қорғауға аттандың! Нағыз батыр — сен!';
   $('endStats').innerHTML = statsHtml(4);
   tone([523, 659, 784, 1046], 0.2);
   showScreen('end');
@@ -963,6 +1058,7 @@ renderer.setAnimationLoop(time => {
   const L = LEVELS[level - 1];
   let speed = running ? (stopping ? L.speed * 0.3 : L.speed) : 0;
   if (junction && junction.turning) speed = 0;
+  if (finale) speed = finale.phase === 'ride' ? THREE.MathUtils.clamp((-finale.army.position.z - 19) * 0.5, 3, L.speed) : 0;
 
   if (running) {
     distance += speed * dt;
@@ -993,6 +1089,7 @@ renderer.setAnimationLoop(time => {
     }
   });
   updateJunction(dt, move);
+  updateFinale(dt, move);
 
   for (const o of objects) {
     o.pz = o.mesh.position.z;
@@ -1019,9 +1116,11 @@ renderer.setAnimationLoop(time => {
     playerY += jumpVel * dt;
     if (playerY <= 0) { playerY = 0; isJumping = false; }
   }
-  const gallop = running && !isJumping ? Math.abs(Math.sin(t * 9)) * 0.12 : 0;
-  player.position.set(playerX, playerY + gallop, 0);
+  const riding = running || (finale && finale.phase !== 'stand' && finale.phase !== 'done');
+  const gallop = riding && !isJumping ? Math.abs(Math.sin(t * 9)) * 0.12 : 0;
+  player.position.set(playerX, playerY + gallop, finale ? -finale.charge : 0);
   const turnLean = junction && junction.turning ? -Math.sin(junction.p * Math.PI) * 0.6 : 0;
+  updateAllies(riding, turnLean);
   player.rotation.y = Math.PI + turnLean + THREE.MathUtils.clamp((prevX - playerX) / Math.max(dt, 0.001) * 0.04, -0.4, 0.4);
   player.rotation.z = (playerX - targetX) * 0.08;
   player.rotation.x = isJumping ? -jumpVel * 0.02 : 0;
@@ -1031,8 +1130,8 @@ renderer.setAnimationLoop(time => {
     // Ride on the free side of the hero, a little behind.
     const side = playerX > 1 ? -1 : 1;
     companionX = THREE.MathUtils.damp(companionX, playerX + side * 1.9, 4, dt);
-    const g2 = running && !isJumping ? Math.abs(Math.sin(t * 9 + 1.3)) * 0.12 : 0;
-    companion.position.set(companionX, g2, 1.6);
+    const g2 = riding && !isJumping ? Math.abs(Math.sin(t * 9 + 1.3)) * 0.12 : 0;
+    companion.position.set(companionX, g2, 1.6 - (finale ? finale.charge : 0));
     companion.rotation.y = player.rotation.y;
     companion.rotation.z = player.rotation.z * 0.6;
     companion.userData.flag.rotation.y = Math.sin(t * 7) * 0.25;
@@ -1044,7 +1143,7 @@ renderer.setAnimationLoop(time => {
 
   // Camera behind horse
   // While arriving at the yurt the camera rises and looks at the door.
-  camLift = THREE.MathUtils.damp(camLift, arrive ? 1 : 0, 2.5, dt);
+  camLift = THREE.MathUtils.damp(camLift, arrive || (finale && finale.phase !== 'ride') ? 1 : 0, 2.5, dt);
   camera.position.x = THREE.MathUtils.damp(camera.position.x, playerX * 0.6 * (1 - camLift) + camLift * 1.2, 5, dt);
   camera.position.y = 4.2 + playerY * 0.3 + camLift * 2.6;
   camera.position.z = 7.5 + camLift * 1.5;
