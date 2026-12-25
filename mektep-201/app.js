@@ -3,6 +3,7 @@ const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const app = $('#app'), botEl = $('#bot');
+const server = typeof Server === 'undefined' ? null : Server; // server.js қосылса – серверлі нұсқа
 
 /* ---------- Сақтау ---------- */
 const memory = {};
@@ -15,11 +16,12 @@ const local = storage('localStorage');
 const tab = storage('sessionStorage'); // әр қойындыда бөлек кіруге болады
 
 function db() {
+  if (server) return server.db;
   let saved = {};
   try { saved = JSON.parse(local.get('mektep201')) || {}; } catch { /* бүлінген дерек: қайта құрамыз */ }
   return { users: [DEMO_PARENT], messages: DEMO_MESSAGES, read: {}, grades: DEMO_GRADES, homework: [], seen: {}, ...saved };
 }
-function change(fn) { const d = db(); fn(d); local.set('mektep201', JSON.stringify(d)); }
+function change(fn) { if (server) return fn(server.db); const d = db(); fn(d); local.set('mektep201', JSON.stringify(d)); }
 
 /* ---------- Тіл ---------- */
 let lang = local.get('m201lang') === 'ru' ? 'ru' : 'kk';
@@ -28,13 +30,13 @@ const tr = s => lang === 'ru' ? RU[s] || s : s; // data.js деректерін�
 const langButton = () => `<button class="lang" data-lang aria-label="${L('Русский язык', 'Қазақ тілі')}">${L('Рус', 'Қаз')}</button>`;
 function switchLang() {
   lang = L('ru', 'kk'); local.set('m201lang', lang);
-  botLog = null; const open = !botEl.hidden; render(); if (open) openBot(); else $('[data-lang]').focus();
+  botLog = null; const open = !botEl.hidden; render(); if (open) openBot(me() ? null : sampleClass); else $('[data-lang]').focus();
 }
 
 /* ---------- Пайдаланушы ---------- */
 const teacherUser = t => ({ id: t.id, role: 'teacher', name: t.name, phone: t.phone, demo: true });
 const allUsers = () => [...db().users, ...TEACHERS.map(teacherUser)];
-const me = () => allUsers().find(u => u.id === tab.get('m201user'));
+const me = () => server ? server.user : allUsers().find(u => u.id === tab.get('m201user'));
 const studentOf = u => STUDENTS.find(s => s.id === u?.studentId);
 const teacherById = id => TEACHERS.find(t => t.id === id);
 
@@ -55,7 +57,7 @@ const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 
 
 /* ---------- Уақыт (Қазақстан, UTC+5) ---------- */
 const kz = (ts = Date.now()) => new Date(ts + 5 * 3600e3);
-const isOpen = () => { const h = kz().getUTCHours(); return h >= CHAT_HOURS.from && h < CHAT_HOURS.to; };
+const isOpen = () => { if (server) return server.open; const h = kz().getUTCHours(); return h >= CHAT_HOURS.from && h < CHAT_HOURS.to; };
 const MON = { kk: ['қаңтар', 'ақпан', 'наурыз', 'сәуір', 'мамыр', 'маусым', 'шілде', 'тамыз', 'қыркүйек', 'қазан', 'қараша', 'желтоқсан'], ru: ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'] };
 const MON_TITLE = { kk: MON.kk.map(m => m[0].toUpperCase() + m.slice(1)), ru: ['Январь', 'Февраль', 'Март', 'Апрель', 'Май', 'Июнь', 'Июль', 'Август', 'Сентябрь', 'Октябрь', 'Ноябрь', 'Декабрь'] };
 const WD = { kk: ['жексенбі', 'дүйсенбі', 'сейсенбі', 'сәрсенбі', 'бейсенбі', 'жұма', 'сенбі'], ru: ['воскресенье', 'понедельник', 'вторник', 'среда', 'четверг', 'пятница', 'суббота'] };
@@ -82,9 +84,10 @@ function renderAuth(mode) {
       <p class="auth-num" aria-hidden="true">201</p>
       <h1>${L('Балаңыздың мектептегі күні бір жерде', 'Школьный день ребёнка в одном месте')}</h1>
       <p>${L('Жаңалықтар, бағалар, үй тапсырмасы және мұғалімдермен байланыс.', 'Новости, оценки, домашние задания и связь с учителями.')}</p>
-      <button class="btn ghost-light" data-bot>${L('Көмекшіден сұрау', 'Спросить помощника')}</button>
+      <button class="btn ghost-light" data-bot>${L('Зерекке сұрақ қою', 'Спросить Зерека')}</button>
+      <img class="auth-bot" src="img/zerek.webp" alt="">
     </section>
-    <section class="auth-main">
+    <section class="auth-main">${server ? server.authForm() : `
       <div class="seg" role="group" aria-label="${L('Кіру немесе тіркелу', 'Вход или регистрация')}">
         <a href="#/login" ${reg ? '' : 'aria-current="page"'}>${L('Кіру', 'Вход')}</a>
         <a href="#/register" ${reg ? 'aria-current="page"' : ''}>${L('Тіркелу', 'Регистрация')}</a>
@@ -101,10 +104,11 @@ function renderAuth(mode) {
         <p><b>${L('Сайтты байқап көру', 'Попробовать сайт')}</b></p>
         ${reg ? `<p>${L('Бос кодтар', 'Свободные коды')}: ${STUDENTS.slice(1).map(s => `<button class="link" data-code="${s.code}">${s.code}</button> (${esc(s.name)}, ${s.cls})`).join(', ')}. ${L('Бұл – прототип, басқа жерде қолданатын құпиясөзіңізді жазбаңыз.', 'Это прототип: не вводите пароль, которым пользуетесь в других местах.')}</p>`
       : `<div class="demo-row"><button class="btn" data-demo="p1">${L('Ата-ана болып кіру', 'Войти как родитель')}</button><button class="btn" data-demo="t2">${L('Мұғалім болып кіру', 'Войти как учитель')}</button></div>`}
-      </div>
+      </div>`}
     </section>
   </main>`;
 
+  if (server) return server.bindAuth();
   const form = $('#auth'), err = $('.error', form);
   const fail = (msg, field) => { err.textContent = msg; form.elements[field]?.focus(); };
   form.onsubmit = async e => {
@@ -139,7 +143,7 @@ function renderAuth(mode) {
 }
 function resetView() { botLog = null; botEl.hidden = true; quarter = weekStart = shownDay = calMonth = null; gradeView = 'subject'; }
 function enter(id) { tab.set('m201user', id); resetView(); go('#/news'); }
-function go(h) { if (location.hash === h) render(); else location.hash = h; }
+function go(h) { if (location.hash === h) navigate(); else location.hash = h; }
 
 /* ---------- Қаңқа ---------- */
 const ICON = {
@@ -148,7 +152,6 @@ const ICON = {
   journal: '<path d="M5 4h11l3 3v13H5zM8.5 12.5l2.5 2.5 4.5-5"/>',
   timetable: '<path d="M4 6h16v14H4zM4 10.5h16M8.5 3.5V8M15.5 3.5V8"/>',
   messages: '<path d="M4 5h16v11H10l-5 4v-4H4z"/>',
-  bot: '<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.6 2.2c-.8.4-1.1.9-1.1 1.8M12 16.6v.1"/>',
   bell: '<path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 1.5h-15zM10 20.5h4"/>',
 };
 const icon = n => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICON[n]}</svg>`;
@@ -163,18 +166,18 @@ function shell(user, page, body) {
     <a class="logo" href="#/news"><b>201</b> ${L('мектеп', 'школа')}</a>
     <nav aria-label="${L('Негізгі бөлімдер', 'Основные разделы')}">
       ${link('news', L('Жаңалықтар', 'Новости'))}
-      ${parent ? link('grades', L('Үлгерім', 'Оценки')) : link('journal', 'Журнал')}
+      ${parent ? link('grades', L('Үлгерім', 'Оценки')) : server ? '' : link('journal', 'Журнал')}
       ${parent ? link('timetable', L('Кесте', 'Расписание')) : link('calendar', L('Күнтізбе', 'Календарь'), 'timetable')}
       ${link('messages', parent ? L('Мұғалімдер', 'Учителя') : L('Ата-аналар', 'Родители'))}
-      <button data-bot>${icon('bot')}<span>${L('Көмекші', 'Помощник')}</span></button>
+      <button data-bot><img src="img/zerek-face.webp" alt=""><span>Зерек</span></button>
     </nav>
     <div class="who"><span><b>${esc(user.name)}</b><small>${st ? `${esc(st.name)}, ${st.cls}` : esc(tr(teacherById(user.id).subject))}</small></span>
-      ${parent ? `<button class="bell" data-bell aria-expanded="false" aria-label="${L('Хабарландырулар', 'Уведомления')}">${icon('bell')}<b class="count" ${news ? '' : 'hidden'}>${news}</b></button>` : ''}
+      ${parent && !server ? `<button class="bell" data-bell aria-expanded="false" aria-label="${L('Хабарландырулар', 'Уведомления')}">${icon('bell')}<b class="count" ${news ? '' : 'hidden'}>${news}</b></button>` : ''}
       ${langButton()}<button class="link" id="logout">${L('Шығу', 'Выйти')}</button></div>
     <div class="notices" id="notices" hidden></div>
   </header>
   <main class="page ${page}">${body}</main>`;
-  $('#logout').onclick = () => { tab.del('m201user'); resetView(); go('#/login'); };
+  $('#logout').onclick = () => { if (server) return server.exit(); tab.del('m201user'); resetView(); go('#/login'); };
 }
 
 /* ---------- Жаңа баға туралы хабарландыру ---------- */
@@ -207,7 +210,8 @@ function renderNews(user) {
   const list = NEWS.filter(n => newsFilter === 'all' || n.type === newsFilter);
   shell(user, 'news', `
     <section class="hero"><img src="${SCHOOL.photo}" alt=""><div><p>${tr(SCHOOL.name)}</p><h1>${L('Сәлеметсіз бе', 'Здравствуйте')}, ${esc(user.name)}!</h1>
-      ${user.role === 'parent' ? `<a class="btn sun" href="#/grades">${L('Баламның бағалары', 'Оценки ребёнка')}</a>` : `<a class="btn sun" href="#/journal">${L('Журналды ашу', 'Открыть журнал')}</a>`}</div>${SCHOOL.photoCredit ? `<span class="sample">Фото: ${esc(SCHOOL.photoCredit)}</span>` : ''}</section>
+      ${user.role === 'parent' ? `<a class="btn sun" href="#/grades">${L('Баламның бағалары', 'Оценки ребёнка')}</a>` : server ? `<a class="btn sun" href="#/messages">${L('Ата-аналардың хаттары', 'Сообщения родителей')}</a>` : `<a class="btn sun" href="#/journal">${L('Журналды ашу', 'Открыть журнал')}</a>`}</div>
+      <button class="hero-bot" data-bot aria-label="${L('Көмекші Зерекпен сөйлесу', 'Поговорить с помощником Зереком')}"><span>${L('Сұрағыңыз бар ма?', 'Есть вопрос?')}</span><img src="img/zerek.webp" alt=""></button>${SCHOOL.photoCredit ? `<span class="sample">Фото: ${esc(SCHOOL.photoCredit)}</span>` : ''}</section>
     <h2 class="page-title">${L('Жаңалықтар', 'Новости')}</h2>
     <div class="news-grid">
       <section>
@@ -222,6 +226,7 @@ function renderNews(user) {
         ${next ? `<div class="holiday"><p>${L('Келесі мереке', 'Следующий праздник')}</p><h2>${esc(tr(next.name))}</h2><p class="big">${left ? `${left} ${L('күн', plural(left, 'день', 'дня', 'дней'))}` : L('Бүгін!', 'Сегодня!')}</p><p>${left ? L(`${dayText(next.from)} күніне дейін`, `до ${dayText(next.from)}`) : dayText(next.from)}</p></div>` : ''}
         ${brk ? `<div class="panel"><h3>${esc(tr(brk.name))}</h3><p>${rangeText(brk)}</p><a href="#/calendar">${L('Күнтізбені ашу', 'Открыть календарь')}</a></div>` : ''}
         <div class="panel"><h3>${L('Үйірмелер', 'Кружки')}</h3><p>${CLUBS.slice(0, 4).map(c => esc(tr(c.name))).join(', ')}…</p><a href="#/clubs">${L('Күні мен уақыты', 'Дни и время')}</a></div>
+        ${server ? `<div class="panel"><h3>${L('Кері байланыс', 'Обратная связь')}</h3><p>${L('Төрт қысқа сұрақ', 'Четыре коротких вопроса')}</p><a href="#/survey">${L('Пікір қалдыру', 'Оставить отзыв')}</a></div>` : ''}
         <div class="panel"><h3>${L('Қоңырау кестесі', 'Расписание звонков')}</h3><ol class="bells">${BELLS.map(b => `<li>${b}</li>`).join('')}</ol></div>
       </aside>
     </div>
@@ -266,7 +271,7 @@ function renderGrades(user) {
     <div class="pupil">${face(st)}
       <div><h1>${esc(st.name)}</h1><p>${L(`${st.cls} сыныбы, жетекшісі`, `${st.cls} класс, руководитель`)} ${esc(teacherById(cls.lead).name)}</p>
         <p class="photo-actions"><label class="link">${photo ? L('Фотоны ауыстыру', 'Заменить фото') : L('Баланың фотосын қосу', 'Добавить фото ребёнка')}<input type="file" id="photo" accept="image/*"></label>${photo ? `<button class="link" id="photo-del">${L('Өшіру', 'Удалить')}</button>` : ''}</p><p class="error" role="alert"></p></div>
-      <dl class="sum"><div><dt>${L('Орташа баға', 'Средняя оценка')}</dt><dd>${avg}</dd></div><div><dt>${L('«5» алған пәндері', 'Предметы на «5»')}</dt><dd>${marks.filter(m => m === 5).length}<small> / ${rows.length}</small></dd></div><div><dt>${L('Босатқан сабағы', 'Пропуски уроков')}</dt><dd>${st.missed[quarter - 1] ?? 0}</dd></div></dl>
+      <dl class="sum"><div><dt>${L('Орташа баға', 'Средняя оценка')}</dt><dd>${avg}</dd></div><div><dt>${L('«5» алған пәндері', 'Предметы на «5»')}</dt><dd>${marks.filter(m => m === 5).length}<small> / ${rows.length}</small></dd></div><div><dt>${L('Босатқан сабағы', 'Пропуски уроков')}</dt><dd>${st.missed?.[quarter - 1] ?? '–'}</dd></div></dl>
     </div>
     <div class="switches">${seg('v', gradeView, [['subject', L('Пән бойынша', 'По предметам')], ['day', L('Күн бойынша', 'По дням')]], L('Көрініс', 'Вид'))}${seg('q', quarter, [1, 2, 3, 4].filter(q => q <= Math.max(2, now)).map(q => [q, L(`${q}-тоқсан`, `${q} четверть`)]), L('Тоқсан', 'Четверть'))}</div>
     ${gradeView === 'day' ? gradesDiary(st, extra) : gradesBySubject(st, rows)}
@@ -333,7 +338,7 @@ function renderTimetable(user) {
     return `<section class="${d === shownDay ? 'shown' : ''} ${d === today ? 'today' : ''}"><h2><b>${+d.slice(8)}</b> ${month(d)}<small>${d === today ? L('бүгін', 'сегодня') : weekday(d)}</small></h2>
       ${list.length ? `<ol>${list.map((s, i) => { const h = homeworkOf(cls, s, d, hw, lang === 'ru'); return `<li><time>${BELLS[i].replace('–', '<br>')}</time><div><b>${esc(tr(s))}</b>${h ? `<p>${esc(h)}</p>` : ''}</div></li>`; }).join('')}</ol>` : `<p class="empty">${off ? esc(tr(off.name)) : L('Сабақ жоқ', 'Уроков нет')}</p>`}</section>`;
   }).join('')}</div>
-    <p class="note">${L('Пәннің астында сол сабаққа дайындайтын үй тапсырмасы тұр. Кесте мен тапсырмалар үлгі ретінде берілген, мұғалім журналда жазғаны осында бірден шығады.', 'Под предметом указано домашнее задание к этому уроку. Расписание и задания приведены для примера; то, что учитель запишет в журнале, сразу появится здесь.')}</p>`);
+    <p class="note">${L('Пәннің астында сол сабаққа дайындайтын үй тапсырмасы тұр. Кесте мен тапсырмалар үлгі ретінде берілген.', 'Под предметом указано домашнее задание к этому уроку. Расписание и задания приведены для примера.')}${server ? '' : L(' Мұғалім журналда жазғаны осында бірден шығады.', ' То, что учитель запишет в журнале, сразу появится здесь.')}</p>`);
   $$('[data-w]').forEach(b => b.onclick = () => { const n = +b.dataset.w; weekStart = addDays(weekStart, n); shownDay = addDays(shownDay, n); renderTimetable(user); $(`[data-w="${n}"]`).focus(); });
   $$('[data-d]').forEach(b => b.onclick = () => { shownDay = b.dataset.d; renderTimetable(user); $(`[data-d="${shownDay}"]`).focus(); });
 }
@@ -472,6 +477,7 @@ function renderMessages(user, id) {
   box.scrollTop = box.scrollHeight;
   form.onsubmit = e => {
     e.preventDefault();
+    if (server) return server.send(form, c.id);
     updateHours();
     const text = ta.value.trim();
     if (!text || !isOpen()) return;
@@ -501,19 +507,22 @@ function refresh() {
 
 /* ---------- Чат-көмекші ---------- */
 let botLog = null;
-function openBot() {
-  botLog ||= [{ from: 'b', text: L('Сәлеметсіз бе! Мен мектеп көмекшісімін. Мектеп пен сабақ туралы сұраңыз.', 'Здравствуйте! Я школьный помощник. Спросите о школе и уроках.') }];
-  const tips = me()?.role === 'parent' 
+let sampleClass = null; // кірмей-ақ кестесін қарап отырған сынып
+function openBot(sample = null) {
+  sampleClass = sample;
+  botLog ||= [{ from: 'b', text: L('Сәлеметсіз бе! Менің атым Зерек, мен мектептің көмекші-роботымын. Мектеп пен сабақ туралы сұраңыз.', 'Здравствуйте! Меня зовут Зерек, я школьный робот-помощник. Спросите о школе и уроках.') }];
+  const tips = sample ? L(['Дүйсенбі қандай сабақ бар?', 'Жұма қандай сабақ бар?', 'Сынып жетекшісі кім?', 'Қандай үйірмелер бар?'], ['Какие уроки в понедельник?', 'Какие уроки в пятницу?', 'Кто классный руководитель?', 'Какие есть кружки?']) : me()?.role === 'parent' 
     ? L(['Ертең қандай сабақ бар?', 'Үй тапсырмасы қандай?', 'Баламның бағасы қандай?', 'Каникул қашан?'], ['Какие уроки завтра?', 'Что задали на дом?', 'Какие оценки у ребёнка?', 'Когда каникулы?'])
     : L(['Каникул қашан?', 'Қоңырау кестесі', 'Қалай тіркелемін?', 'Келесі мереке қашан?'], ['Когда каникулы?', 'Расписание звонков', 'Как зарегистрироваться?', 'Когда следующий праздник?']);
   botEl.hidden = false;
-  botEl.innerHTML = `<header><h2>${L('Чат-көмекші', 'Чат-помощник')}</h2><button class="x" aria-label="${L('Жабу', 'Закрыть')}">×</button></header>
+  botEl.innerHTML = `<header><img src="img/zerek-face.webp" alt=""><div><h2>Зерек</h2><small>${L('Мектептің көмекші-роботы', 'Школьный робот-помощник')}</small></div><button class="x" aria-label="${L('Жабу', 'Закрыть')}">×</button></header>
     <div class="log" aria-live="polite"></div>
     <div class="tips">${tips.map(t => `<button>${t}</button>`).join('')}</div>
     <form><input name="q" aria-label="${L('Сұрағыңыз', 'Ваш вопрос')}" placeholder="${L('Мектеп туралы сұраңыз', 'Спросите о школе')}" autocomplete="off" maxlength="300"><button class="btn primary">${L('Сұрау', 'Спросить')}</button></form>`;
   const log = $('.log', botEl), form = $('form', botEl);
-  const draw = () => { log.innerHTML = botLog.map(m => `<div class="msg ${m.from === 'u' ? 'mine' : ''}"><p>${esc(m.text)}</p></div>`).join(''); log.scrollTop = 1e9; };
-  const ask = q => { botLog.push({ from: 'u', text: q }, { from: 'b', text: Bot.reply(q, { student: studentOf(me()), now: Date.now(), lang, grades: db().grades, homework: db().homework }) }); draw(); };
+  const draw = () => { log.innerHTML = botLog.map(m => `<div class="msg ${m.from === 'u' ? 'mine' : 'bot-msg'}">${m.typing ? '<p class="typing" aria-hidden="true"><i></i><i></i><i></i></p>' : `<p>${esc(m.text)}</p>`}</div>`).join(''); log.scrollTop = 1e9; };
+  const student = () => sampleClass ? { cls: sampleClass, preview: true, name: sampleClass, levels: Array(9).fill(80) } : studentOf(me());
+  const ask = q => { const wait = { from: 'b', typing: true }, text = Bot.reply(q, { server: !!server, student: student(), now: Date.now(), lang, grades: db().grades, homework: db().homework }); botLog.push({ from: 'u', text: q }, wait); draw(); setTimeout(() => { wait.typing = false; wait.text = text; if (log.isConnected) draw(); }, calm() ? 0 : 550); };
   form.onsubmit = e => { e.preventDefault(); const q = form.elements.q.value.trim(); if (q) { form.reset(); ask(q); } };
   botEl.querySelectorAll('.tips button').forEach(b => b.onclick = () => ask(b.textContent));
   $('.x', botEl).onclick = closeBot;
@@ -522,10 +531,46 @@ function openBot() {
 function closeBot() { botEl.hidden = true; $('[data-bot]')?.focus(); }
 
 
+/* ---------- Беттер ауысқандағы анимация ---------- */
+const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+const ORDER = ['news', 'grades', 'journal', 'timetable', 'clubs', 'calendar', 'messages', 'survey'];
+const RISE = '.hero, .news-item, .side > *, .pupil, .switches, .page-head, .pager, tbody tr, .diary section, .week section, .clubs article, .cal, .agenda li, .forms form, #contacts a, #vote fieldset';
+let lastPage = null;
+// Ескі беттің көшірмесі шығып бара жатады, жаңа бет бірден жұмысқа дайын болады
+function ghost(el, cls) {
+  const r = el.getBoundingClientRect(), box = document.createElement('div'), copy = el.cloneNode(true);
+  box.className = `ghost ${cls}`; box.setAttribute('aria-hidden', 'true'); box.inert = true;
+  [copy, ...$$('.enter, .swap, .rise', copy)].forEach(x => x.classList.remove('enter', 'swap', 'rise'));
+  Object.assign(copy.style, { position: 'absolute', top: `${r.top}px`, left: `${r.left}px`, width: `${r.width}px`, margin: 0 });
+  box.append(copy); document.body.append(box);
+  setTimeout(() => box.remove(), cls === 'hold' ? 500 : 420);
+  return box;
+}
+function navigate() {
+  const page = me() ? location.hash.split('/')[1] || 'news' : 'login';
+  const old = $('main', app), doorway = lastPage && (page === 'login') !== (lastPage === 'login'), same = page === lastPage;
+  const dir = ORDER.indexOf(page) >= ORDER.indexOf(lastPage) ? 1 : -1;
+  lastPage = page;
+  if (calm() || !old || page === 'login' && !doorway) { render(); return scrollTo(0, 0); }
+  $$('.ghost, .curtain').forEach(x => x.remove());
+  if (doorway) { // кіргенде және шыққанда мектеп қасбетінің жолақтары өтеді
+    ghost(app, 'hold');
+    document.body.insertAdjacentHTML('beforeend', `<div class="curtain" aria-hidden="true">${'<i></i>'.repeat(9)}</div>`);
+    setTimeout(() => $('.curtain')?.remove(), 1250);
+  } else if (!same) ghost(old, 'leave').style.setProperty('--dir', dir);
+  render(); scrollTo(0, 0);
+  const main = $('main', app);
+  main.style.setProperty('--dir', dir);
+  main.classList.add(same ? 'swap' : 'enter');
+  if (!same) $$(RISE, main).slice(0, 18).forEach((x, i) => { x.classList.add('rise'); x.style.setProperty('--i', i); });
+  setTimeout(() => { main.classList.remove('enter', 'swap'); $$('.rise', main).forEach(x => x.classList.remove('rise')); }, doorway ? 1900 : 1400);
+}
+
 /* ---------- Бағыттау ---------- */
 function render() {
   const user = me(), [, page, id] = location.hash.split('/');
   if (!user) return renderAuth(page);
+  if (page === 'survey' && server) return server.survey();
   const parent = user.role === 'parent';
   if (page === 'grades' && parent) renderGrades(user);
   else if (page === 'timetable' && parent) renderTimetable(user);
@@ -535,7 +580,7 @@ function render() {
   else if (page === 'messages') renderMessages(user, id);
   else renderNews(user);
 }
-addEventListener('hashchange', () => { if (innerWidth < 900) botEl.hidden = true; render(); scrollTo(0, 0); });
+addEventListener('hashchange', () => { if (innerWidth < 900) botEl.hidden = true; navigate(); });
 // Басқа қойындыда дерек өзгергенде
 addEventListener('storage', e => {
   if (e.key !== 'mektep201') return;
@@ -550,7 +595,7 @@ addEventListener('storage', e => {
   const n = newGrades(user).length, b = $('.bell .count'); b.textContent = n; b.hidden = !n;
 });
 document.addEventListener('click', e => {
-  if (e.target.closest('[data-bot]')) botEl.hidden ? openBot() : closeBot();
+  if (e.target.closest('[data-bot]')) { if (sampleClass) botLog = null; botEl.hidden || sampleClass ? openBot() : closeBot(); }
   else if (e.target.closest('[data-lang]')) switchLang();
   if (e.target.closest('[data-bell]')) toggleNotices();
   else if ($('#notices') && !$('#notices').hidden && (!e.target.closest('#notices') || e.target.closest('#notices a'))) toggleNotices(false);
@@ -560,4 +605,5 @@ document.addEventListener('keydown', e => {
   if ($('#notices') && !$('#notices').hidden) { toggleNotices(false); $('[data-bell]').focus(); } else if (!botEl.hidden) closeBot();
 });
 setInterval(updateHours, 10000);
-render();
+if (server) server.start(); else render();
+lastPage = me() ? location.hash.split('/')[1] || 'news' : 'login';
