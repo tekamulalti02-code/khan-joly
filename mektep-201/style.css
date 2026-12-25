@@ -198,4 +198,5 @@ nav [aria-current] svg{animation:pop .4s cubic-bezier(.3,1.7,.5,1)}
 @media(max-width:720px){
   .auth-bot{width:76px;right:.7rem;top:58px;bottom:auto}.hero-bot{width:118px;right:.6rem}.hero-bot span{display:none}.hero h1{padding-right:6.5rem}nav button img{width:26px;height:26px;margin:-2px 0}
 }
+@media(min-width:721px) and (max-height:860px){.auth-bot{width:min(28%,170px)}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
