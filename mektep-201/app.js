@@ -225,6 +225,7 @@ function renderNews(user) {
         <div class="panel"><h3>${L('Қоңырау кестесі', 'Расписание звонков')}</h3><ol class="bells">${BELLS.map(b => `<li>${b}</li>`).join('')}</ol></div>
       </aside>
     </div>
+    ${SCHOOL.address ? `<p class="note"><b>${tr(SCHOOL.name)}</b>: ${esc(tr(SCHOOL.address))}</p>` : ''}
     <p class="note">${L('Прототип: мектеп жаңалықтары, қоңырау кестесі, бағалар, есімдер мен фотолар үлгі ретінде берілген.', 'Прототип: новости школы, расписание звонков, оценки, имена и фотографии приведены для примера.')}</p>
     <details class="note"><summary>${L('Фотолардың авторлары', 'Авторы фотографий')}</summary><p><a href="https://creativecommons.org/licenses/by/2.0/">CC BY 2.0</a>, ${L('өлшемі кішірейтілген', 'размер уменьшен')}:</p><ul>${PHOTO_CREDITS.map(([t, who, url]) => `<li><a href="${esc(url)}">${esc(t)}</a>, ${esc(who)}</li>`).join('')}</ul></details>`);
   $$('[data-f]').forEach(b => b.onclick = () => { newsFilter = b.dataset.f; renderNews(user); $(`[data-f="${newsFilter}"]`).focus(); });
