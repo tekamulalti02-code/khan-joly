@@ -4,6 +4,7 @@ const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const app = $('#app'), botEl = $('#bot');
 const server = typeof Server === 'undefined' ? null : Server; // server.js қосылса – серверлі нұсқа
+const hasJournal = !server || !!server.journal; // chatgpt.site серверінде журнал жоқ
 
 /* ---------- Сақтау ---------- */
 const memory = {};
@@ -21,7 +22,7 @@ function db() {
   try { saved = JSON.parse(local.get('mektep201')) || {}; } catch { /* бүлінген дерек: қайта құрамыз */ }
   return { users: [DEMO_PARENT], messages: DEMO_MESSAGES, read: {}, grades: DEMO_GRADES, homework: [], seen: {}, ...saved };
 }
-function change(fn) { if (server) return fn(server.db); const d = db(); fn(d); local.set('mektep201', JSON.stringify(d)); }
+function change(fn) { if (server) { fn(server.db); server.saved?.(); return; } const d = db(); fn(d); local.set('mektep201', JSON.stringify(d)); }
 
 /* ---------- Тіл ---------- */
 let lang = local.get('m201lang') === 'ru' ? 'ru' : 'kk';
@@ -166,13 +167,13 @@ function shell(user, page, body) {
     <a class="logo" href="#/news"><b>201</b> ${L('мектеп', 'школа')}</a>
     <nav aria-label="${L('Негізгі бөлімдер', 'Основные разделы')}">
       ${link('news', L('Жаңалықтар', 'Новости'))}
-      ${parent ? link('grades', L('Үлгерім', 'Оценки')) : server ? '' : link('journal', 'Журнал')}
+      ${parent ? link('grades', L('Үлгерім', 'Оценки')) : !hasJournal ? '' : link('journal', 'Журнал')}
       ${parent ? link('timetable', L('Кесте', 'Расписание')) : link('calendar', L('Күнтізбе', 'Календарь'), 'timetable')}
       ${link('messages', parent ? L('Мұғалімдер', 'Учителя') : L('Ата-аналар', 'Родители'))}
       <button data-bot><img src="img/zerek-face.webp" alt=""><span>Зерек</span></button>
     </nav>
     <div class="who"><span><b>${esc(user.name)}</b><small>${st ? `${esc(st.name)}, ${st.cls}` : esc(tr(teacherById(user.id).subject))}</small></span>
-      ${parent && !server ? `<button class="bell" data-bell aria-expanded="false" aria-label="${L('Хабарландырулар', 'Уведомления')}">${icon('bell')}<b class="count" ${news ? '' : 'hidden'}>${news}</b></button>` : ''}
+      ${parent && hasJournal ? `<button class="bell" data-bell aria-expanded="false" aria-label="${L('Хабарландырулар', 'Уведомления')}">${icon('bell')}<b class="count" ${news ? '' : 'hidden'}>${news}</b></button>` : ''}
       ${langButton()}<button class="link" id="logout">${L('Шығу', 'Выйти')}</button></div>
     <div class="notices" id="notices" hidden></div>
   </header>
@@ -210,7 +211,7 @@ function renderNews(user) {
   const list = NEWS.filter(n => newsFilter === 'all' || n.type === newsFilter);
   shell(user, 'news', `
     <section class="hero"><img src="${SCHOOL.photo}" alt=""><div><p>${tr(SCHOOL.name)}</p><h1>${L('Сәлеметсіз бе', 'Здравствуйте')}, ${esc(user.name)}!</h1>
-      ${user.role === 'parent' ? `<a class="btn sun" href="#/grades">${L('Баламның бағалары', 'Оценки ребёнка')}</a>` : server ? `<a class="btn sun" href="#/messages">${L('Ата-аналардың хаттары', 'Сообщения родителей')}</a>` : `<a class="btn sun" href="#/journal">${L('Журналды ашу', 'Открыть журнал')}</a>`}</div>
+      ${user.role === 'parent' ? `<a class="btn sun" href="#/grades">${L('Баламның бағалары', 'Оценки ребёнка')}</a>` : !hasJournal ? `<a class="btn sun" href="#/messages">${L('Ата-аналардың хаттары', 'Сообщения родителей')}</a>` : `<a class="btn sun" href="#/journal">${L('Журналды ашу', 'Открыть журнал')}</a>`}</div>
       <button class="hero-bot" data-bot aria-label="${L('Көмекші Зерекпен сөйлесу', 'Поговорить с помощником Зереком')}"><span>${L('Сұрағыңыз бар ма?', 'Есть вопрос?')}</span><img src="img/zerek.webp" alt=""></button>${SCHOOL.photoCredit ? `<span class="sample">Фото: ${esc(SCHOOL.photoCredit)}</span>` : ''}</section>
     <h2 class="page-title">${L('Жаңалықтар', 'Новости')}</h2>
     <div class="news-grid">
@@ -338,7 +339,7 @@ function renderTimetable(user) {
     return `<section class="${d === shownDay ? 'shown' : ''} ${d === today ? 'today' : ''}"><h2><b>${+d.slice(8)}</b> ${month(d)}<small>${d === today ? L('бүгін', 'сегодня') : weekday(d)}</small></h2>
       ${list.length ? `<ol>${list.map((s, i) => { const h = homeworkOf(cls, s, d, hw, lang === 'ru'); return `<li><time>${BELLS[i].replace('–', '<br>')}</time><div><b>${esc(tr(s))}</b>${h ? `<p>${esc(h)}</p>` : ''}</div></li>`; }).join('')}</ol>` : `<p class="empty">${off ? esc(tr(off.name)) : L('Сабақ жоқ', 'Уроков нет')}</p>`}</section>`;
   }).join('')}</div>
-    <p class="note">${L('Пәннің астында сол сабаққа дайындайтын үй тапсырмасы тұр. Кесте мен тапсырмалар үлгі ретінде берілген.', 'Под предметом указано домашнее задание к этому уроку. Расписание и задания приведены для примера.')}${server ? '' : L(' Мұғалім журналда жазғаны осында бірден шығады.', ' То, что учитель запишет в журнале, сразу появится здесь.')}</p>`);
+    <p class="note">${L('Пәннің астында сол сабаққа дайындайтын үй тапсырмасы тұр. Кесте мен тапсырмалар үлгі ретінде берілген.', 'Под предметом указано домашнее задание к этому уроку. Расписание и задания приведены для примера.')}${!hasJournal ? '' : L(' Мұғалім журналда жазғаны осында бірден шығады.', ' То, что учитель запишет в журнале, сразу появится здесь.')}</p>`);
   $$('[data-w]').forEach(b => b.onclick = () => { const n = +b.dataset.w; weekStart = addDays(weekStart, n); shownDay = addDays(shownDay, n); renderTimetable(user); $(`[data-w="${n}"]`).focus(); });
   $$('[data-d]').forEach(b => b.onclick = () => { shownDay = b.dataset.d; renderTimetable(user); $(`[data-d="${shownDay}"]`).focus(); });
 }
@@ -581,18 +582,21 @@ function render() {
   else renderNews(user);
 }
 addEventListener('hashchange', () => { if (innerWidth < 900) botEl.hidden = true; navigate(); });
-// Басқа қойындыда дерек өзгергенде
-addEventListener('storage', e => {
-  if (e.key !== 'mektep201') return;
+// Басқа қойындыда не базада дерек өзгергенде; known – бұрын белгілі бағалар (null – алғашқы жүктеу)
+function dataChanged(known) {
   const user = me(); if (!user) return;
   refresh();
   if (user.role !== 'parent') return;
-  let old = []; try { old = JSON.parse(e.oldValue)?.grades || DEMO_GRADES; } catch { /* бос */ }
-  const known = new Set(old.map(g => g.id)), added = myGrades(user).find(g => !known.has(g.id));
+  const added = known && myGrades(user).find(g => !known.has(g.id));
   if (added) toast(`${L('Жаңа баға', 'Новая оценка')}: ${tr(added.subject)}, ${added.score}/10`);
   const page = location.hash.split('/')[1];
   if (page === 'grades' || page === 'timetable') { const y = scrollY; render(); scrollTo(0, y); }
-  const n = newGrades(user).length, b = $('.bell .count'); b.textContent = n; b.hidden = !n;
+  const n = newGrades(user).length, b = $('.bell .count'); if (b) { b.textContent = n; b.hidden = !n; }
+}
+addEventListener('storage', e => {
+  if (e.key !== 'mektep201') return;
+  let old = []; try { old = JSON.parse(e.oldValue)?.grades || DEMO_GRADES; } catch { /* бос */ }
+  dataChanged(new Set(old.map(g => g.id)));
 });
 document.addEventListener('click', e => {
   if (e.target.closest('[data-bot]')) { if (sampleClass) botLog = null; botEl.hidden || sampleClass ? openBot() : closeBot(); }
