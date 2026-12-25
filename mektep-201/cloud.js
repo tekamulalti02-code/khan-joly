@@ -1,5 +1,6 @@
 /* Claude Artifact нұсқасы: сервердің орнын claude.ai деректер базасы (claude.use('db')) басады.
    server.js-тен кейін қосылады. База қолжетімсіз болса (Claude аккаунтынсыз), деректер осы браузерде ғана сақталады.
+   FIREBASE баптауы берілсе (build.py --firebase), база – Firestore: кодты және рұқсатты сервер тексереді (firestore.rules).
    CODES – {логин: PBKDF2 хэш}, оны build.py қосады; кодтардың өзі файлға жазылмайды. */
 {
   const LISTS = ['messages', 'grades', 'homework', 'votes'], KEY = 'm201cloud', state = Server.db;
@@ -14,12 +15,16 @@
     votes: x => ['p', 't'].includes(x.role) && [x.found, x.speed, x.useful, x.feature].every(Number.isInteger),
   };
   const clean = (list, rows) => (Array.isArray(rows) ? rows : []).filter(x => x && id.test(x.id) && Number.isFinite(x.ts) && valid[list](x));
+  const FB = typeof FIREBASE === 'undefined' ? null : FIREBASE, MAIL = '@mektep201.example';
+  const plain = code => code.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+  let auth = null, offs = [];
   let base = null, stored = {}, ready = {}; // stored – базада бар жазбалар, ready – базадан толық жауап келді
   const parse = s => { try { return JSON.parse(s) || {}; } catch { return {}; } };
   const saveLocal = () => local.set(KEY, JSON.stringify({ read: state.read, seen: state.seen, ...(base ? {} : Object.fromEntries(LISTS.map(l => [l, state[l]]))) }));
   const loadLocal = (d = parse(local.get(KEY))) => { state.read = d.read || {}; state.seen = d.seen || {}; if (!base) LISTS.forEach(l => { state[l] = clean(l, d[l]); }); };
   const remember = l => { stored[l] = new Map(state[l].map(x => [x.id, x])); };
   function goLocal() {
+    if (FB) return toast(L('Сервермен байланыс үзілді. Бетті жаңартыңыз.', 'Связь с сервером прервалась. Обновите страницу.'));
     base = null; saveLocal();
     toast(L('Сынақ режимі: жазғаныңыз тек осы құрылғыда сақталады.', 'Пробный режим: записи хранятся только на этом устройстве.'));
   }
@@ -34,6 +39,8 @@
       stored[l] = now;
     }
     for (const op of ops) try { await op(); } catch (e) {
+      if (FB && !base) return; // шығып кетті
+      if (FB && e?.code === 'permission-denied') { toast(L('Сервер қабылдамады. Хат тек 08:00–18:00 аралығында жіберіледі.', 'Сервер не принял запись. Сообщения отправляются только с 08:00 до 18:00.')); continue; }
       if (e?.code === 'unavailable') { await new Promise(r => setTimeout(r, 700)); try { await op(); continue; } catch { /* төменде айтамыз */ } }
       if (['invalid_argument', 'revoked', 'not_granted', 'capability_disabled'].includes(e?.code)) return base && goLocal();
       toast(L('Сақталмады. Интернетті тексеріп, қайталап көріңіз.', 'Не сохранилось. Проверьте интернет и попробуйте снова.'));
@@ -44,18 +51,42 @@
     const [d, user] = await Promise.race([Promise.all([window.claude?.use('db'), window.claude?.use('user')]), wait.then(() => [])]);
     if (!d || await user?.can('data.write') === false) return loadLocal();
     base = d;
-    await Promise.race([wait, Promise.all(LISTS.map(l => new Promise(done => {
-      stored[l] = new Map();
-      d.collection(l).limit(1000).onSnapshot(snap => {
+    await listen(l => d.collection(l).limit(1000), wait);
+    loadLocal();
+  };
+  const listen = (query, wait) => Promise.race([wait, Promise.all(LISTS.map(l => new Promise(done => {
+      stored[l] = new Map(); ready[l] = false;
+      const next = snap => {
         const known = new Set(state.grades.map(g => g.id)), first = !ready[l];
         state[l] = clean(l, snap.docs.map(x => ({ ...x.data(), id: x.id })));
         remember(l);
         if (!snap.metadata.fromCache) { ready[l] = true; done(); }
         if (Server.user) { Server.pull(); dataChanged(first ? null : known); }
-      }, () => { done(); if (base) goLocal(); });
+      }, fail = () => { done(); if (base) goLocal(); };
+      offs.push(FB ? query(l).onSnapshot({ includeMetadataChanges: true }, next, fail) : query(l).onSnapshot(next, fail));
     })))]);
-    loadLocal();
-  };
+
+  /* ---------- Firebase ---------- */
+  const script = src => new Promise((ok, no) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = no; document.head.append(s); });
+  async function firebaseStart() {
+    for (const n of ['app', 'auth', 'firestore']) await script(`vendor/firebase-${n}-compat.js`);
+    firebase.initializeApp(FB);
+    auth = firebase.auth();
+    if (FB.emulator) { auth.useEmulator('http://127.0.0.1:9099', { disableWarnings: true }); firebase.firestore().useEmulator('127.0.0.1', 8180); }
+    await auth.setPersistence(firebase.auth.Auth.Persistence.SESSION); // әр қойындыда бөлек кіруге болады
+    return new Promise(r => { const off = auth.onAuthStateChanged(u => { off(); r(u); }); });
+  }
+  // Әр адам тек өзіне қатысты жазбаларды сұрайды, басқасын сервер бермейді
+  async function openBase(u) {
+    base = firebase.firestore(); loadLocal();
+    const parent = u[0] === 'p', c = l => base.collection(l), mine = { messages: () => c('messages').where(parent ? 'p' : 't', '==', u), grades: () => parent ? c('grades').where('s', '==', `s${u.slice(1)}`) : c('grades').where('t', '==', u), homework: () => c('homework'), votes: () => u === 't1' ? c('votes') : c('votes').where('id', '==', u) };
+    await listen(l => mine[l](), new Promise(r => setTimeout(r, 10000)));
+  }
+  function closeBase() {
+    offs.forEach(f => f()); offs = []; base = null;
+    LISTS.forEach(l => { state[l] = []; });
+    auth.signOut().catch(() => {});
+  }
 
   Object.defineProperty(Server, 'open', { get() { const h = kz().getUTCHours(); return h >= CHAT_HOURS.from && h < CHAT_HOURS.to; }, set() {} });
   const people = Object.keys(CODES).filter(k => k[0] === 'p').map(k => ({ id: k, role: 'parent', name: `Ата-ана ${k.slice(1)}`, studentId: `s${k.slice(1)}` }));
@@ -64,7 +95,7 @@
   const pupils = people.map((u, i) => ({ id: u.studentId, name: `Оқушы ${u.id.slice(1)}`, cls: '6А', look: ['boy', 'girl', 'glasses'][i % 3], missed: [i % 4, i % 3], levels: base6.map((x, k) => x - 14 + (i * 7 + k * 11) % 20) }));
 
   Object.assign(Server, {
-    journal: true,
+    journal: true, shared: !!FB,
     saved: save,
     pull() { this.last = this.view(); },
     view() {
@@ -73,8 +104,18 @@
     },
     async api(action, data = {}) {
       if (action === 'login') {
-        await this.ready;
-        const code = data.code.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+        const failed = await this.ready;
+        const code = plain(data.code);
+        if (FB) {
+          if (failed === 'offline') { this.ready = firebaseStart().catch(() => 'offline'); throw Error(L('Серверге қосыла алмадық. Интернетті тексеріп, қайталап көріңіз.', 'Нет связи с сервером. Проверьте интернет и попробуйте снова.')); }
+          try { await auth.signInWithEmailAndPassword(data.login + MAIL, code); } catch (e) {
+            if (e.code === 'auth/network-request-failed') throw Error(L('Интернет жоқ. Қосылып, қайталап көріңіз.', 'Нет интернета. Подключитесь и попробуйте снова.'));
+            if (e.code === 'auth/too-many-requests') throw Error(L('Қате код тым көп енгізілді. Біраздан кейін қайталаңыз.', 'Слишком много неверных попыток. Попробуйте позже.'));
+            throw Error(L('Логин немесе код қате. Қайта тексеріңіз.', 'Неверный логин или код. Проверьте ещё раз.'));
+          }
+          await openBase(data.login);
+          return { key: data.login };
+        }
         if (!Object.hasOwn(CODES, data.login) || await hash(code, `m201-${data.login}`) !== CODES[data.login]) throw Error(L('Логин немесе код қате. Қайта тексеріңіз.', 'Неверный логин или код. Проверьте ещё раз.'));
         return { key: data.login };
       }
@@ -85,9 +126,16 @@
       if (action === 'vote') { const [found, speed, useful, feature] = data.answers; change(d => { d.votes = [...d.votes.filter(v => v.id !== u), { id: u, role: u[0], found, speed, useful, feature, ts }]; }); }
       return this.view();
     },
-    exit() { this.seq++; tab.del('key'); this.key = this.user = this.last = null; this.setStudents([]); resetView(); go('#/login'); },
+    exit() { this.seq++; if (FB) closeBase(); tab.del('key'); this.key = this.user = this.last = null; this.setStudents([]); resetView(); go('#/login'); },
     async start() {
       this.setStudents([]); render();
+      if (FB) {
+        this.ready = firebaseStart().catch(() => 'offline');
+        const u = await this.ready, key = u?.email?.split('@')[0];
+        if (this.user || !key || !Object.hasOwn(CODES, key)) return;
+        this.key = key; await openBase(key); await this.sync(); render(); lastPage = location.hash.split('/')[1] || 'news';
+        return;
+      }
       this.ready = connect().catch(() => { base = null; loadLocal(); });
       const key = tab.get('key'); if (!key) return;
       await this.ready;
@@ -96,7 +144,7 @@
     },
   });
   addEventListener('storage', e => {
-    if (e.key !== KEY || base) return;
+    if (e.key !== KEY || base || FB) return;
     const known = new Set(state.grades.map(g => g.id));
     loadLocal(); if (Server.user) { Server.pull(); dataChanged(known); }
   });

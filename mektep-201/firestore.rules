@@ -1,0 +1,39 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{db}/documents {
+    // Аккаунттар: p1–p25 (ата-ана), t1–t8 (мұғалім)
+    function ok() { return request.auth != null && request.auth.token.email.matches('^(p([1-9]|1[0-9]|2[0-5])|t[1-8])@mektep201[.]example$'); }
+    function me() { return request.auth.token.email.split('@')[0]; }
+    function teacher() { return ok() && me().matches('t.*'); }
+    function child() { return me().replace('^p', 's'); }
+    // Байланыс уақыты: 08:00–18:00, UTC+5
+    function open() { return request.time.hours() >= 3 && request.time.hours() < 13; }
+    function text(v, n) { return v is string && v.size() > 0 && v.size() <= n; }
+    function base(d, id, keys) { return d.keys().hasOnly(keys) && d.keys().hasAll(keys) && d.id == id && d.ts is number; }
+    function lesson(d) { return d.t == me() && text(d.cls, 5) && text(d.subject, 40) && d.date is string && d.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'); }
+
+    match /messages/{id} {
+      allow read: if ok() && (resource.data.p == me() || resource.data.t == me());
+      allow create: if ok() && open() && base(request.resource.data, id, ['id', 'p', 't', 'from', 'text', 'ts']) && text(request.resource.data.text, 2000)
+        && request.resource.data.p.matches('^p([1-9]|1[0-9]|2[0-5])$') && request.resource.data.t.matches('^t[1-8]$')
+        && ((request.resource.data.from == 'p' && request.resource.data.p == me()) || (request.resource.data.from == 't' && request.resource.data.t == me()));
+      allow update: if ok() && request.resource.data == resource.data && (resource.data.p == me() || resource.data.t == me());
+    }
+    match /grades/{id} {
+      allow read: if ok() && (resource.data.t == me() || resource.data.s == child());
+      allow create: if teacher() && base(request.resource.data, id, ['id', 't', 's', 'cls', 'subject', 'date', 'score', 'ts']) && lesson(request.resource.data)
+        && request.resource.data.s.matches('^s([1-9]|1[0-9]|2[0-5])$') && request.resource.data.score is int && request.resource.data.score >= 1 && request.resource.data.score <= 10;
+      allow delete: if teacher() && resource.data.t == me();
+    }
+    match /homework/{id} {
+      allow read: if ok();
+      allow create: if teacher() && base(request.resource.data, id, ['id', 't', 'cls', 'subject', 'date', 'text', 'ts']) && lesson(request.resource.data) && text(request.resource.data.text, 300);
+      allow delete: if teacher() && resource.data.t == me();
+    }
+    match /votes/{id} {
+      allow read: if ok() && (resource.data.id == me() || me() == 't1');
+      allow create, update: if ok() && id == me() && base(request.resource.data, id, ['id', 'role', 'found', 'speed', 'useful', 'feature', 'ts']) && me().matches(request.resource.data.role + '[0-9]+') && request.resource.data.role in ['p', 't']
+        && request.resource.data.found is int && request.resource.data.speed is int && request.resource.data.useful is int && request.resource.data.feature is int;
+    }
+  }
+}
