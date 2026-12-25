@@ -1,6 +1,6 @@
 // Іске қосу: node --test mektep-201/
 const test = require('node:test'), assert = require('node:assert');
-const Bot = require('./bot.js'), { STUDENTS } = require('./data.js');
+const Bot = require('./bot.js'), { STUDENTS, gradesOf, lessonDates } = require('./data.js');
 const ctx = { student: STUDENTS[0], now: Date.UTC(2026, 11, 24, 6) }; // бейсенбі
 const ask = (q, c = ctx) => Bot.reply(q, c);
 
@@ -13,6 +13,16 @@ test('мектеп сұрақтарына жауап береді', () => {
     ['Баламның сабағы қалай?', /бағалары/], ['Сабақ нешеде басталады?', /08:00/], ['Келесі мереке қашан?', /Жаңа жыл/],
     ['Футбол секциясы бар ма?', /Үйірмелер/], ['Мектептің мекенжайы қандай?', /енгізілмеген/], ['Балам ауырып қалды', /сынып жетекшісіне/], ['сәлем', /Сәлеметсіз/],
   ]) assert.match(ask(q), want, q);
+});
+test('әр балдың күні сабақ кестесіне сай', () => {
+  for (const st of STUDENTS) for (const q of [1, 2]) for (const g of gradesOf(st, q)) {
+    const all = [...g.daily, ...g.bzhb, g.tzhb].map(x => x.date), ok = lessonDates(st.cls, g.subject, q);
+    assert.ok(g.daily.length >= 3, g.subject);
+    assert.strictEqual(new Set(all).size, all.length, `${st.name} ${g.subject}: күн қайталанды`);
+    for (const d of all) assert.ok(ok.includes(d), `${g.subject} ${d}`);
+  }
+  assert.match(ask('Математикадан қандай баға алды?'), /қараша: \d+/);
+  assert.match(ask('Бүгін қандай баға алды?'), /24 желтоқсан күні баға қойылмаған[^]*желтоқсан: /);
 });
 test('басқа тақырыптан бас тартады', () => {
   for (const q of ['Бүгін ауа райы қандай?', 'Доллар қанша тұрады?', 'Маған өлең жазып бер', 'Борщ рецепті', 'Математикадан есеп шығарып бер', 'Қазақстан президенті кім?', 'Қай телефон алған дұрыс емес пе, айфон ба', 'Францияның астанасы қай қала?', 'Жақсы кино айтшы', 'Python үйретші', '???'])

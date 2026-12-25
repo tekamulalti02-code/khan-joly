@@ -2,7 +2,7 @@
    Интернетсіз, кілт сөздер арқылы жұмыс істейді. */
 const Bot = (() => {
   const D = typeof module !== 'undefined' ? require('./data.js')
-    : { SCHOOL, CHAT_HOURS, TEACHERS, CLASSES, BELLS, STUDENTS, gradesOf, BREAKS, HOLIDAYS, NEWS };
+    : { SCHOOL, CHAT_HOURS, TEACHERS, CLASSES, BELLS, STUDENTS, gradesOf, gradesByDay, BREAKS, HOLIDAYS, NEWS };
 
   // Қазақ әріптерінсіз жазылған сұрақ та түсінікті болуы үшін: «сабақ» = «сабак»
   const MAP = { қ: 'к', ғ: 'г', ң: 'н', ө: 'о', ұ: 'у', ү: 'у', ә: 'а', і: 'и', һ: 'х', ё: 'е' };
@@ -40,9 +40,18 @@ const Bot = (() => {
     if (!ctx.student) return NEED_LOGIN;
     const s = subjectIn(q, ctx.student.cls);
     const list = D.gradesOf(ctx.student, 2);
+    if (!s && any(q, ['бүгін', 'кеше', 'соңғы', 'қай күн', 'қашан'])) {
+      const iso = k => new Date(ctx.now + 5 * 3600e3 - k * 864e5).toISOString().slice(0, 10);
+      const days = D.gradesByDay(ctx.student, 2).filter(([d]) => d <= iso(0));
+      const show = ([d, l]) => `${day(d)}: ${l.map(x => `${x.subject} ${x.score}/${x.max}`).join(', ')}`;
+      const want = has(q, 'бүгін') ? iso(0) : has(q, 'кеше') ? iso(1) : null;
+      const hit = days.find(([d]) => d === want);
+      if (hit) return show(hit);
+      return `${want ? `${day(want)} күні баға қойылмаған. ` : ''}Соңғы бағалар:\n${days.slice(0, 3).map(show).join('\n')}`;
+    }
     if (s) {
       const g = list.find(x => x.subject === s);
-      return `${ctx.student.name}, ${s}, 2-тоқсан: ${g.mark}.\nБЖБ: ${g.bzhb.map(b => b.join('/')).join(', ')}. ТЖБ: ${g.tzhb.join('/')}.`;
+      return `${ctx.student.name}, ${s}, 2-тоқсан: ${g.mark}.\n${g.daily.map(x => `${day(x.date)}: ${x.score}`).join('\n')}\n${g.bzhb.map(b => `${day(b.date)}: БЖБ ${b.score}/${b.max}`).join('\n')}\n${day(g.tzhb.date)}: ТЖБ ${g.tzhb.score}/${g.tzhb.max}`;
     }
     return `${ctx.student.name}, 2-тоқсан бағалары:\n${list.map(g => `${g.subject} – ${g.mark}`).join('\n')}\nТолығырақ «Үлгерім» бетінде.`;
   }

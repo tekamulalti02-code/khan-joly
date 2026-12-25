@@ -53,7 +53,7 @@ function renderAuth(mode) {
   const reg = mode === 'register';
   app.innerHTML = `
   <main class="auth">
-    <section class="auth-side">
+    <section class="auth-side"><img src="${SCHOOL.photo}" alt="">
       <p class="auth-school">мектеп</p>
       <p class="auth-num" aria-hidden="true">201</p>
       <h1>Балаңыздың мектептегі күні бір жерде</h1>
@@ -152,15 +152,17 @@ function renderNews(user) {
   const brk = BREAKS.find(b => b.to >= today);
   const list = NEWS.filter(n => newsFilter === 'all' || n.type === newsFilter);
   shell(user, 'news', `
-    <h1>Жаңалықтар</h1>
+    <section class="hero"><img src="${SCHOOL.photo}" alt=""><div><p>${SCHOOL.name}</p><h1>Сәлеметсіз бе, ${esc(user.name)}!</h1>
+      ${user.role === 'parent' ? '<a class="btn sun" href="#/grades">Баламның бағалары</a>' : '<a class="btn sun" href="#/messages">Ата-аналардың хаттары</a>'}</div>${SCHOOL.photoIsSample ? '<span class="sample">Үлгі фото</span>' : ''}</section>
+    <h2 class="page-title">Жаңалықтар</h2>
     <div class="news-grid">
       <section>
         <div class="filters" role="group" aria-label="Тақырып бойынша сүзу">
           ${[['all', 'Барлығы'], ...Object.entries(NEWS_TYPES)].map(([k, l]) => `<button data-f="${k}" aria-pressed="${newsFilter === k}">${l}</button>`).join('')}
         </div>
-        ${list.map((n, i) => `<article class="news-item ${i ? '' : 'lead'}">
-          <p class="meta"><span class="tag ${n.type}">${NEWS_TYPES[n.type]}</span><time datetime="${n.date}">${dayText(n.date)}</time></p>
-          <h2>${esc(n.title)}</h2><p>${esc(n.text)}</p></article>`).join('')}
+        ${list.map((n, i) => `<article class="news-item ${i ? '' : 'lead'}">${n.img ? `<img src="${n.img}" alt="" ${i ? 'loading="lazy"' : ''}>` : ''}
+          <div><p class="meta"><span class="tag ${n.type}">${NEWS_TYPES[n.type]}</span><time datetime="${n.date}">${dayText(n.date)}</time></p>
+          <h2>${esc(n.title)}</h2><p>${esc(n.text)}</p></div></article>`).join('')}
       </section>
       <aside class="side">
         ${next ? `<div class="holiday"><p>Келесі мереке</p><h2>${esc(next.name)}</h2><p class="big">${left ? `${left} күн` : 'Бүгін!'}</p><p>${dayText(next.from)}${left ? ' күніне дейін' : ''}</p></div>` : ''}
@@ -168,29 +170,86 @@ function renderNews(user) {
         <div class="panel"><h3>Қоңырау кестесі</h3><ol class="bells">${BELLS.map(b => `<li>${b}</li>`).join('')}</ol></div>
       </aside>
     </div>
-    <p class="note">Прототип: мектеп жаңалықтары, қоңырау кестесі, бағалар мен есімдер үлгі ретінде берілген.</p>`);
+    <p class="note">Прототип: мектеп жаңалықтары, қоңырау кестесі, бағалар, есімдер мен фотолар үлгі ретінде берілген.</p>
+    <details class="note"><summary>Фотолардың авторлары</summary><p>Барлығы <a href="https://creativecommons.org/licenses/by/2.0/">CC BY 2.0</a>, өлшемі кішірейтілген:</p><ul>${PHOTO_CREDITS.map(([t, who, url]) => `<li><a href="${esc(url)}">${esc(t || 'Атауы жоқ')}</a>, ${esc(who)}</li>`).join('')}</ul></details>`);
   app.querySelectorAll('[data-f]').forEach(b => b.onclick = () => { newsFilter = b.dataset.f; renderNews(user); $(`[data-f="${newsFilter}"]`).focus(); });
 }
 
 /* ---------- 2-бет: үлгерім ---------- */
-let quarter = 2;
-function renderGrades(user) {
-  const st = studentOf(user), rows = gradesOf(st, quarter), cls = CLASSES[st.cls];
-  const avg = (rows.reduce((a, r) => a + r.mark, 0) / rows.length).toFixed(1).replace('.', ',');
-  shell(user, 'grades', `
-    <div class="head"><div><h1>${esc(st.name)}</h1><p>${st.cls} сыныбы, жетекшісі ${esc(teacherById(cls.lead).name)}</p></div>
-      <div class="seg" role="group" aria-label="Тоқсан">${[1, 2].map(q => `<button data-q="${q}" aria-pressed="${quarter === q}">${q}-тоқсан</button>`).join('')}</div></div>
-    <dl class="sum"><div><dt>Орташа баға</dt><dd>${avg}</dd></div><div><dt>«5» алған пәндері</dt><dd>${rows.filter(r => r.mark === 5).length}<small> / ${rows.length}</small></dd></div><div><dt>Босатқан сабағы</dt><dd>${st.missed[quarter - 1]}</dd></div></dl>
-    <table>
-      <thead><tr><th scope="col">Пән</th><th scope="col">Күнделікті баллдар</th><th scope="col">БЖБ</th><th scope="col">ТЖБ</th><th scope="col">Тоқсан</th></tr></thead>
-      <tbody>${rows.map(r => `<tr>
+let quarter = 2, gradeView = 'subject';
+const WD = ['жексенбі', 'дүйсенбі', 'сейсенбі', 'сәрсенбі', 'бейсенбі', 'жұма', 'сенбі'];
+const weekday = iso => WD[new Date(iso).getUTCDay()];
+const short = iso => `${iso.slice(8)}.${iso.slice(5, 7)}`;
+const low = (score, max) => score / max < 0.6 ? 'low' : '';
+const chip = (x, kind) => `<span class="score ${low(x.score, x.max || 10)}" title="${kind}, ${dayText(x.date)}, ${weekday(x.date)}"><b>${x.score}${x.max ? `<small>/${x.max}</small>` : ''}</b><time datetime="${x.date}">${short(x.date)}</time></span>`;
+
+function gradesBySubject(st) {
+  const cls = CLASSES[st.cls];
+  return `<table>
+      <thead><tr><th scope="col">Пән</th><th scope="col">Күнделікті балл және күні</th><th scope="col">БЖБ</th><th scope="col">ТЖБ</th><th scope="col">Тоқсан</th></tr></thead>
+      <tbody>${gradesOf(st, quarter).map(r => `<tr>
         <th scope="row">${esc(r.subject)}<a href="#/messages/${cls.subjects[r.subject]}">${esc(teacherById(cls.subjects[r.subject]).name)}</a></th>
-        <td data-l="Күнделікті"><span class="daily">${r.daily.map(d => `<i class="${d < 6 ? 'low' : ''}">${d}</i>`).join('')}</span></td>
-        <td data-l="БЖБ">${r.bzhb.map(b => b.join('/')).join(', ')}</td><td data-l="ТЖБ">${r.tzhb.join('/')}</td>
+        <td data-l="Күнделікті"><span class="scores">${r.daily.map(d => chip(d, 'Күнделікті')).join('')}</span></td>
+        <td data-l="БЖБ"><span class="scores">${r.bzhb.map(b => chip(b, 'БЖБ')).join('')}</span></td>
+        <td data-l="ТЖБ"><span class="scores">${chip(r.tzhb, 'ТЖБ')}</span></td>
         <td class="mark-cell"><b class="mark m${r.mark}">${r.mark}</b></td></tr>`).join('')}</tbody>
-    </table>
-    <p class="note">Күнделікті балл 10 балдық шкаламен, тоқсандық баға 5 балдық шкаламен қойылады. БЖБ – бөлім бойынша, ТЖБ – тоқсан бойынша жиынтық бағалау.</p>`);
+    </table>`;
+}
+function gradesDiary(st) {
+  return `<div class="diary">${gradesByDay(st, quarter).map(([d, list]) => `<section>
+    <h2><b>${+d.slice(8)}</b> ${MON[+d.slice(5, 7) - 1]}<small>${weekday(d)}</small></h2>
+    <ul>${list.map(x => `<li><span>${esc(x.subject)}${x.kind === 'Күнделікті' ? '' : ` <em>${x.kind}</em>`}</span><b class="${low(x.score, x.max)}">${x.score}<small>/${x.max}</small></b></li>`).join('')}</ul></section>`).join('')}</div>`;
+}
+function renderGrades(user) {
+  const st = studentOf(user), rows = gradesOf(st, quarter), cls = CLASSES[st.cls], photo = photoOf(st);
+  const avg = (rows.reduce((a, r) => a + r.mark, 0) / rows.length).toFixed(1).replace('.', ',');
+  const seg = (attr, now, items, label) => `<div class="seg" role="group" aria-label="${label}">${items.map(([k, l]) => `<button data-${attr}="${k}" aria-pressed="${now == k}">${l}</button>`).join('')}</div>`;
+  shell(user, 'grades', `
+    <div class="pupil">${face(st)}
+      <div><h1>${esc(st.name)}</h1><p>${st.cls} сыныбы, жетекшісі ${esc(teacherById(cls.lead).name)}</p>
+        <p class="photo-actions"><label class="link">${photo ? 'Фотоны ауыстыру' : 'Баланың фотосын қосу'}<input type="file" id="photo" accept="image/*"></label>${photo ? '<button class="link" id="photo-del">Өшіру</button>' : ''}</p><p class="error" role="alert"></p></div>
+      <dl class="sum"><div><dt>Орташа баға</dt><dd>${avg}</dd></div><div><dt>«5» алған пәндері</dt><dd>${rows.filter(r => r.mark === 5).length}<small> / ${rows.length}</small></dd></div><div><dt>Босатқан сабағы</dt><dd>${st.missed[quarter - 1]}</dd></div></dl>
+    </div>
+    <div class="switches">${seg('v', gradeView, [['subject', 'Пән бойынша'], ['day', 'Күн бойынша']], 'Көрініс')}${seg('q', quarter, [[1, '1-тоқсан'], [2, '2-тоқсан']], 'Тоқсан')}</div>
+    ${gradeView === 'day' ? gradesDiary(st) : gradesBySubject(st)}
+    <p class="note">Балдың астында қойылған күні тұр. Күнделікті балл 10 балдық шкаламен, тоқсандық баға 5 балдық шкаламен қойылады. БЖБ – бөлім бойынша, ТЖБ – тоқсан бойынша жиынтық бағалау.</p>`);
   app.querySelectorAll('[data-q]').forEach(b => b.onclick = () => { quarter = +b.dataset.q; renderGrades(user); $(`[data-q="${quarter}"]`).focus(); });
+  app.querySelectorAll('[data-v]').forEach(b => b.onclick = () => { gradeView = b.dataset.v; renderGrades(user); $(`[data-v="${gradeView}"]`).focus(); });
+  $('#photo').onchange = async e => {
+    const file = e.target.files[0]; if (!file) return;
+    try { local.set(photoKey(st), await squarePhoto(file)); renderGrades(user); }
+    catch { $('.pupil .error').textContent = 'Бұл файлды ашу мүмкін болмады. JPG немесе PNG фото таңдаңыз.'; }
+  };
+  if (photo) $('#photo-del').onclick = () => { local.del(photoKey(st)); renderGrades(user); };
+}
+
+/* ---------- Оқушының фотосы: тек осы браузерде сақталады ---------- */
+const photoKey = st => `mektep201photo:${st.id}`;
+const photoOf = st => { const p = local.get(photoKey(st)); return p?.startsWith('data:image/jpeg;base64,') ? p : null; };
+const face = st => { const p = photoOf(st); return p ? `<img class="face" src="${esc(p)}" alt="${esc(st.name)}">` : `<span class="face" aria-hidden="true">${avatar(st)}</span>`; };
+function squarePhoto(file) {
+  return new Promise((ok, no) => {
+    const url = URL.createObjectURL(file), im = new Image();
+    im.onerror = () => { URL.revokeObjectURL(url); no(new Error('image')); };
+    im.onload = () => {
+      const s = Math.min(im.naturalWidth, im.naturalHeight), c = document.createElement('canvas');
+      c.width = c.height = 320;
+      c.getContext('2d').drawImage(im, (im.naturalWidth - s) / 2, (im.naturalHeight - s) / 3, s, s, 0, 0, 320, 320);
+      URL.revokeObjectURL(url); ok(c.toDataURL('image/jpeg', 0.85));
+    };
+    im.src = url;
+  });
+}
+// Фото қойылғанша тұратын салынған сурет
+function avatar(st) {
+  const girl = st.look === 'girl';
+  return `<svg viewBox="0 0 100 100"><rect width="100" height="100" fill="#f5b82e"/>
+    ${girl ? '<path d="M27 45c0-34 46-34 46 0v34H27z" fill="#2b1d18"/>' : ''}
+    <path d="M14 100c2-22 18-28 36-28s34 6 36 28z" fill="#17364d"/><path d="M39 71l11 14 11-14z" fill="#fff"/><path d="M43 60h14v13l-7 6-7-6z" fill="#dba57c"/>
+    <ellipse cx="50" cy="45" rx="19" ry="22" fill="#edbd94"/>
+    <path d="${girl ? 'M30 44c0-30 40-30 40 0-8-3-13-8-16-14-4 7-13 12-24 14z' : 'M30 42c-3-29 43-29 40 0-3-7-6-11-10-13-8 4-20 4-25 3-3 3-4 6-5 10z'}" fill="#2b1d18"/>
+    <g fill="#2b1d18"><circle cx="42" cy="47" r="2.1"/><circle cx="58" cy="47" r="2.1"/></g><path d="M43 56q7 6 14 0" fill="none" stroke="#a3573f" stroke-width="2" stroke-linecap="round"/>
+    ${st.look === 'glasses' ? '<g fill="none" stroke="#17364d" stroke-width="1.8"><circle cx="42" cy="47" r="6"/><circle cx="58" cy="47" r="6"/><path d="M48 47h4"/></g>' : ''}</svg>`;
 }
 
 /* ---------- 3-бет: мұғалімдермен байланыс ---------- */
