@@ -34,12 +34,10 @@ cd mektep-201 && python3 -m http.server 8000
 `python3 mektep-201/build.py portal.html --server` командасы chatgpt.site сайтындағы `/api/portal` серверімен жұмыс істейтін бір файл жинайды (`server.js`). Онда кіру жеке кодпен, хаттар мен сауалнама серверде сақталады, ал мұғалім журналы мен баға хабарландыруы жоқ.
 
 ## Claude Artifact нұсқасы
-Дайын бет: `portal.html` (кодтардың тек хэштері бар). Claude-тан тыс ашылса, жазбалар сол браузерде ғана сақталады.
-
 `python3 mektep-201/build.py cloud.html --cloud codes.json` – `cloud.js` хаттарды, бағаларды, үй тапсырмасын және сауалнаманы claude.ai базасында сақтайды. `codes.json` (`{"p1": "код", …}`) репозиторийге қосылмайды. Кодты беттің өзі тексереді, сондықтан бұл – прототип деңгейіндегі қорғаныс.
 
 ## Firebase нұсқасы (құрылғылар арасында хат жүреді)
-`python3 mektep-201/build.py mektep-201/portal.html --firebase config.json`. Кіру – Firebase Authentication (Email/Password), дерек – Firestore. Кім нені оқып, жаза алатынын және 08:00–18:00 уақытын `firestore.rules` арқылы сервер тексереді. Аккаунттарды `accounts.py` ашады. `vendor/` – Firebase JS SDK (Apache-2.0).
+`python3 mektep-201/build.py mektep-201/portal.html --firebase mektep-201/firebase.json`. Дайын бет: `portal.html`, кодтар онда жоқ. Кіру – Firebase Authentication (Email/Password), дерек – Firestore. Кім нені оқып, жаза алатынын және 08:00–18:00 уақытын `firestore.rules` арқылы сервер тексереді. Аккаунттарды `accounts.py` ашады. `vendor/` – Firebase JS SDK (Apache-2.0).
 
 ## Файлдар
 `data.js` – мектеп деректері (осында ауыстырыңыз), `bot.js` – чат-бот, `app.js` – беттер, `style.css` – көрініс.
