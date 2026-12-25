@@ -5,8 +5,10 @@ const Server = {
   db: { users: Array.from({ length: 25 }, (_, i) => ({ id: `p${i + 1}`, role: 'parent', name: `Ата-ана ${i + 1}`, studentId: `s${i + 1}` })), messages: [], read: {}, grades: [], homework: [], seen: {} },
 
   async api(action, data = {}) {
+    // Файл сайттан тыс ашылса, сервер жоқ: браузердің түсініксіз қатесінің орнына не істеу керегін айтамыз
+    if (!/^https?:$/.test(location.protocol)) throw Error(L('Бұл – жүктелген файл, мұнда сервер жоқ. Кодпен кіру үшін сайттың сілтемесін ашыңыз.', 'Это скачанный файл, сервера здесь нет. Чтобы войти с кодом, откройте ссылку сайта.'));
     const r = await fetch('/api/portal', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, key: this.key, ...data }) });
-    const out = await r.json();
+    const out = await r.json().catch(() => ({ error: L('Сервер жауап бермеді. Сайттың сілтемесін ашып, қайталап көріңіз.', 'Сервер не ответил. Откройте ссылку сайта и попробуйте снова.') }));
     if (out.error) throw Error(out.error);
     return out;
   },

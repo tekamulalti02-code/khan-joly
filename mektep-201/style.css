@@ -196,6 +196,6 @@ nav [aria-current] svg{animation:pop .4s cubic-bezier(.3,1.7,.5,1)}
 @keyframes dot{40%{transform:translateY(-6px)}}
 @keyframes stripe{0%{transform:scaleY(0);transform-origin:bottom;animation-timing-function:cubic-bezier(.6,0,.2,1)}34%{transform:scaleY(1);transform-origin:bottom}35%{transform:scaleY(1);transform-origin:top}46%{transform:scaleY(1);transform-origin:top;animation-timing-function:cubic-bezier(.7,0,.2,1)}100%{transform:scaleY(0);transform-origin:top}}
 @media(max-width:720px){
-  .auth-bot{width:90px;right:.7rem;top:58px;bottom:auto}.hero-bot{width:118px;right:.6rem}.hero-bot span{display:none}.hero h1{padding-right:6.5rem}nav button img{width:26px;height:26px;margin:-2px 0}
+  .auth-bot{width:76px;right:.7rem;top:58px;bottom:auto}.hero-bot{width:118px;right:.6rem}.hero-bot span{display:none}.hero h1{padding-right:6.5rem}nav button img{width:26px;height:26px;margin:-2px 0}
 }
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
