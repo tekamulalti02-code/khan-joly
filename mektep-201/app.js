@@ -1,5 +1,6 @@
 /* Ата-аналар порталы. Деректер осы браузердің жадында сақталады (прототип). */
 const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const app = $('#app'), botEl = $('#bot');
 
@@ -14,10 +15,21 @@ const local = storage('localStorage');
 const tab = storage('sessionStorage'); // әр қойындыда бөлек кіруге болады
 
 function db() {
-  try { const d = JSON.parse(local.get('mektep201')); if (d) return d; } catch { /* бүлінген дерек: қайта құрамыз */ }
-  return { users: [DEMO_PARENT], messages: DEMO_MESSAGES, read: {} };
+  let saved = {};
+  try { saved = JSON.parse(local.get('mektep201')) || {}; } catch { /* бүлінген дерек: қайта құрамыз */ }
+  return { users: [DEMO_PARENT], messages: DEMO_MESSAGES, read: {}, grades: DEMO_GRADES, homework: [], seen: {}, ...saved };
 }
 function change(fn) { const d = db(); fn(d); local.set('mektep201', JSON.stringify(d)); }
+
+/* ---------- Тіл ---------- */
+let lang = local.get('m201lang') === 'ru' ? 'ru' : 'kk';
+const L = (kk, ru) => lang === 'ru' ? ru : kk;
+const tr = s => lang === 'ru' ? RU[s] || s : s; // data.js деректерінің аудармасы
+const langButton = () => `<button class="lang" data-lang aria-label="${L('Русский язык', 'Қазақ тілі')}">${L('Рус', 'Қаз')}</button>`;
+function switchLang() {
+  lang = L('ru', 'kk'); local.set('m201lang', lang);
+  botLog = null; const open = !botEl.hidden; render(); if (open) openBot(); else $('[data-lang]').focus();
+}
 
 /* ---------- Пайдаланушы ---------- */
 const teacherUser = t => ({ id: t.id, role: 'teacher', name: t.name, phone: t.phone, demo: true });
@@ -40,13 +52,24 @@ async function hash(password, salt) {
 }
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 
+
 /* ---------- Уақыт (Қазақстан, UTC+5) ---------- */
 const kz = (ts = Date.now()) => new Date(ts + 5 * 3600e3);
 const isOpen = () => { const h = kz().getUTCHours(); return h >= CHAT_HOURS.from && h < CHAT_HOURS.to; };
-const MON = ['қаңтар', 'ақпан', 'наурыз', 'сәуір', 'мамыр', 'маусым', 'шілде', 'тамыз', 'қыркүйек', 'қазан', 'қараша', 'желтоқсан'];
-const dayText = iso => `${+iso.slice(8, 10)} ${MON[+iso.slice(5, 7) - 1]}`;
+const MON = { kk: ['қаңтар', 'ақпан', 'наурыз', 'сәуір', 'мамыр', 'маусым', 'шілде', 'тамыз', 'қыркүйек', 'қазан', 'қараша', 'желтоқсан'], ru: ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'] };
+const MON_TITLE = { kk: MON.kk.map(m => m[0].toUpperCase() + m.slice(1)), ru: ['Январь', 'Февраль', 'Март', 'Апрель', 'Май', 'Июнь', 'Июль', 'Август', 'Сентябрь', 'Октябрь', 'Ноябрь', 'Декабрь'] };
+const WD = { kk: ['жексенбі', 'дүйсенбі', 'сейсенбі', 'сәрсенбі', 'бейсенбі', 'жұма', 'сенбі'], ru: ['воскресенье', 'понедельник', 'вторник', 'среда', 'четверг', 'пятница', 'суббота'] };
+const WD2 = { kk: ['Жс', 'Дс', 'Сс', 'Ср', 'Бс', 'Жм', 'Сб'], ru: ['Вс', 'Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб'] };
+const wdOf = iso => new Date(iso).getUTCDay();
+const weekday = iso => WD[lang][wdOf(iso)];
+const month = iso => MON[lang][+iso.slice(5, 7) - 1];
+const dayText = iso => `${+iso.slice(8, 10)} ${month(iso)}`;
+const rangeText = x => x.to ? `${x.from.slice(0, 7) === x.to.slice(0, 7) ? +x.from.slice(8) : dayText(x.from)} – ${dayText(x.to)}` : dayText(x.from);
+const short = iso => `${iso.slice(8)}.${iso.slice(5, 7)}`;
 const isoOf = ts => kz(ts).toISOString().slice(0, 10);
+const todayIso = () => isoOf(Date.now());
 const clock = ts => kz(ts).toISOString().slice(11, 16);
+const plural = (n, one, few, many) => n % 10 === 1 && n % 100 !== 11 ? one : [2, 3, 4].includes(n % 10) && ![12, 13, 14].includes(n % 100) ? few : many;
 
 /* ---------- Кіру және тіркелу ---------- */
 function renderAuth(mode) {
@@ -54,29 +77,30 @@ function renderAuth(mode) {
   app.innerHTML = `
   <main class="auth">
     <section class="auth-side"><img src="${SCHOOL.photo}" alt="">
-      <p class="auth-school">мектеп</p>
+      ${langButton()}
+      <p class="auth-school">${L('мектеп', 'школа')}</p>
       <p class="auth-num" aria-hidden="true">201</p>
-      <h1>Балаңыздың мектептегі күні бір жерде</h1>
-      <p>Жаңалықтар, бағалар және мұғалімдермен байланыс.</p>
-      <button class="btn ghost-light" data-bot>Көмекшіден сұрау</button>
+      <h1>${L('Балаңыздың мектептегі күні бір жерде', 'Школьный день ребёнка в одном месте')}</h1>
+      <p>${L('Жаңалықтар, бағалар, үй тапсырмасы және мұғалімдермен байланыс.', 'Новости, оценки, домашние задания и связь с учителями.')}</p>
+      <button class="btn ghost-light" data-bot>${L('Көмекшіден сұрау', 'Спросить помощника')}</button>
     </section>
     <section class="auth-main">
-      <div class="seg" role="group" aria-label="Кіру немесе тіркелу">
-        <a href="#/login" ${reg ? '' : 'aria-current="page"'}>Кіру</a>
-        <a href="#/register" ${reg ? 'aria-current="page"' : ''}>Тіркелу</a>
+      <div class="seg" role="group" aria-label="${L('Кіру немесе тіркелу', 'Вход или регистрация')}">
+        <a href="#/login" ${reg ? '' : 'aria-current="page"'}>${L('Кіру', 'Вход')}</a>
+        <a href="#/register" ${reg ? 'aria-current="page"' : ''}>${L('Тіркелу', 'Регистрация')}</a>
       </div>
       <form id="auth" novalidate>
-        ${reg ? `<label>Аты-жөніңіз<input name="name" autocomplete="name" maxlength="60"></label>` : ''}
-        <label>Телефон нөмірі<input name="phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="+7 7XX XXX XX XX" maxlength="20"></label>
-        ${reg ? `<label>Баланың коды<input name="code" placeholder="201-0000" autocomplete="off" maxlength="12"><small>Кодты сынып жетекшісі береді</small></label>` : ''}
-        <label>Құпиясөз<input name="password" type="password" autocomplete="${reg ? 'new-password' : 'current-password'}" maxlength="100">${reg ? '<small>Кемінде 6 таңба</small>' : ''}</label>
+        ${reg ? `<label>${L('Аты-жөніңіз', 'Имя и фамилия')}<input name="name" autocomplete="name" maxlength="60"></label>` : ''}
+        <label>${L('Телефон нөмірі', 'Номер телефона')}<input name="phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="+7 7XX XXX XX XX" maxlength="20"></label>
+        ${reg ? `<label>${L('Баланың коды', 'Код ребёнка')}<input name="code" placeholder="201-0000" autocomplete="off" maxlength="12"><small>${L('Кодты сынып жетекшісі береді', 'Код выдаёт классный руководитель')}</small></label>` : ''}
+        <label>${L('Құпиясөз', 'Пароль')}<input name="password" type="password" autocomplete="${reg ? 'new-password' : 'current-password'}" maxlength="100">${reg ? `<small>${L('Кемінде 6 таңба', 'Не меньше 6 символов')}</small>` : ''}</label>
         <p class="error" role="alert"></p>
-        <button class="btn primary">${reg ? 'Тіркелу' : 'Кіру'}</button>
+        <button class="btn primary">${reg ? L('Тіркелу', 'Зарегистрироваться') : L('Кіру', 'Войти')}</button>
       </form>
       <div class="demo">
-        <p><b>Сайтты байқап көру</b></p>
-        ${reg ? `<p>Бос кодтар: ${STUDENTS.slice(1).map(s => `<button class="link" data-code="${s.code}">${s.code}</button> (${esc(s.name)}, ${s.cls})`).join(', ')}. Бұл – прототип, басқа жерде қолданатын құпиясөзіңізді жазбаңыз.</p>`
-      : `<div class="demo-row"><button class="btn" data-demo="p1">Ата-ана болып кіру</button><button class="btn" data-demo="t1">Мұғалім болып кіру</button></div>`}
+        <p><b>${L('Сайтты байқап көру', 'Попробовать сайт')}</b></p>
+        ${reg ? `<p>${L('Бос кодтар', 'Свободные коды')}: ${STUDENTS.slice(1).map(s => `<button class="link" data-code="${s.code}">${s.code}</button> (${esc(s.name)}, ${s.cls})`).join(', ')}. ${L('Бұл – прототип, басқа жерде қолданатын құпиясөзіңізді жазбаңыз.', 'Это прототип: не вводите пароль, которым пользуетесь в других местах.')}</p>`
+      : `<div class="demo-row"><button class="btn" data-demo="p1">${L('Ата-ана болып кіру', 'Войти как родитель')}</button><button class="btn" data-demo="t2">${L('Мұғалім болып кіру', 'Войти как учитель')}</button></div>`}
       </div>
     </section>
   </main>`;
@@ -88,137 +112,170 @@ function renderAuth(mode) {
     err.textContent = '';
     const v = Object.fromEntries(new FormData(form));
     const phone = normPhone(v.phone);
-    if (reg && v.name.trim().length < 2) return fail('Аты-жөніңізді жазыңыз.', 'name');
-    if (!phone) return fail('Телефон нөмірін толық жазыңыз, мысалы +7 701 234 56 78.', 'phone');
+    if (reg && v.name.trim().length < 2) return fail(L('Аты-жөніңізді жазыңыз.', 'Укажите имя и фамилию.'), 'name');
+    if (!phone) return fail(L('Телефон нөмірін толық жазыңыз, мысалы +7 701 234 56 78.', 'Введите номер полностью, например +7 701 234 56 78.'), 'phone');
     const existing = allUsers().find(u => u.phone === phone);
     if (reg) {
       const student = STUDENTS.find(s => s.code.replace(/\D/g, '') === v.code.replace(/\D/g, ''));
-      if (!student) return fail('Мұндай код табылмады. Сынып жетекшісі берген кодты тексеріңіз.', 'code');
-      if (v.password.length < 6) return fail('Құпиясөз кемінде 6 таңбадан тұруы керек.', 'password');
-      if (existing) return fail('Бұл нөмір тіркелген. «Кіру» бөліміне өтіңіз.', 'phone');
+      if (!student) return fail(L('Мұндай код табылмады. Сынып жетекшісі берген кодты тексеріңіз.', 'Такой код не найден. Проверьте код, который выдал классный руководитель.'), 'code');
+      if (v.password.length < 6) return fail(L('Құпиясөз кемінде 6 таңбадан тұруы керек.', 'Пароль должен быть не короче 6 символов.'), 'password');
+      if (existing) return fail(L('Бұл нөмір тіркелген. «Кіру» бөліміне өтіңіз.', 'Этот номер уже зарегистрирован. Перейдите во «Вход».'), 'phone');
       const btn = $('button', form); btn.disabled = true;
       try {
         const u = { id: 'p' + uid(), role: 'parent', name: v.name.trim(), phone, studentId: student.id };
         u.hash = await hash(v.password, u.id);
         change(d => d.users.push(u));
         enter(u.id);
-      } catch { btn.disabled = false; fail('Тіркелу үшін сайтты https:// немесе localhost арқылы ашыңыз.'); }
+      } catch { btn.disabled = false; fail(L('Тіркелу үшін сайтты https:// немесе localhost арқылы ашыңыз.', 'Для регистрации откройте сайт через https:// или localhost.')); }
     } else {
       let ok = false;
       try { ok = existing && (existing.demo ? v.password === DEMO_PASSWORD : await hash(v.password, existing.id) === existing.hash); } catch { /* ok = false */ }
-      if (!ok) return fail('Телефон немесе құпиясөз қате.', 'password');
+      if (!ok) return fail(L('Телефон немесе құпиясөз қате.', 'Неверный телефон или пароль.'), 'password');
       enter(existing.id);
     }
   };
-  app.querySelectorAll('[data-demo]').forEach(b => b.onclick = () => enter(b.dataset.demo));
-  app.querySelectorAll('[data-code]').forEach(b => b.onclick = () => { form.elements.code.value = b.dataset.code; });
+  $$('[data-demo]').forEach(b => b.onclick = () => enter(b.dataset.demo));
+  $$('[data-code]').forEach(b => b.onclick = () => { form.elements.code.value = b.dataset.code; });
 }
-function enter(id) { tab.set('m201user', id); botLog = null; botEl.hidden = true; go('#/news'); }
+function resetView() { botLog = null; botEl.hidden = true; quarter = weekStart = shownDay = calMonth = null; gradeView = 'subject'; }
+function enter(id) { tab.set('m201user', id); resetView(); go('#/news'); }
 function go(h) { if (location.hash === h) render(); else location.hash = h; }
 
 /* ---------- Қаңқа ---------- */
 const ICON = {
   news: '<path d="M4 5h12v14H6a2 2 0 0 1-2-2zM16 9h4v8a2 2 0 0 1-4 0M7 9h6M7 12.5h6M7 16h4"/>',
   grades: '<path d="M5 20V11M12 20V4M19 20v-6"/>',
+  journal: '<path d="M5 4h11l3 3v13H5zM8.5 12.5l2.5 2.5 4.5-5"/>',
+  timetable: '<path d="M4 6h16v14H4zM4 10.5h16M8.5 3.5V8M15.5 3.5V8"/>',
   messages: '<path d="M4 5h16v11H10l-5 4v-4H4z"/>',
   bot: '<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.6 2.2c-.8.4-1.1.9-1.1 1.8M12 16.6v.1"/>',
+  bell: '<path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 1.5h-15zM10 20.5h4"/>',
 };
 const icon = n => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICON[n]}</svg>`;
 
 function shell(user, page, body) {
-  const st = studentOf(user), n = unread(user);
-  const link = (id, label) => `<a href="#/${id}" ${page === id ? 'aria-current="page"' : ''}>${icon(id)}<span>${label}</span>${id === 'messages' ? `<b class="count" ${n ? '' : 'hidden'}>${n}</b>` : ''}</a>`;
+  const st = studentOf(user), n = unread(user), parent = user.role === 'parent', news = parent ? newGrades(user).length : 0;
+  const link = (id, label, ic = id) => `<a href="#/${id}" ${page === id || (ic === 'timetable' && ['calendar', 'club-page'].includes(page)) ? 'aria-current="page"' : ''}>${icon(ic)}<span>${label}</span>${id === 'messages' ? `<b class="count" ${n ? '' : 'hidden'}>${n}</b>` : ''}</a>`;
+  document.documentElement.lang = lang;
+  document.title = L('№201 мектеп: ата-аналар порталы', 'Школа №201: портал для родителей');
   app.innerHTML = `
   <header class="top">
-    <a class="logo" href="#/news"><b>201</b> мектеп</a>
-    <nav aria-label="Негізгі бөлімдер">
-      ${link('news', 'Жаңалықтар')}
-      ${user.role === 'parent' ? link('grades', 'Үлгерім') : ''}
-      ${link('messages', user.role === 'parent' ? 'Мұғалімдер' : 'Ата-аналар')}
-      <button data-bot>${icon('bot')}<span>Көмекші</span></button>
+    <a class="logo" href="#/news"><b>201</b> ${L('мектеп', 'школа')}</a>
+    <nav aria-label="${L('Негізгі бөлімдер', 'Основные разделы')}">
+      ${link('news', L('Жаңалықтар', 'Новости'))}
+      ${parent ? link('grades', L('Үлгерім', 'Оценки')) : link('journal', 'Журнал')}
+      ${parent ? link('timetable', L('Кесте', 'Расписание')) : link('calendar', L('Күнтізбе', 'Календарь'), 'timetable')}
+      ${link('messages', parent ? L('Мұғалімдер', 'Учителя') : L('Ата-аналар', 'Родители'))}
+      <button data-bot>${icon('bot')}<span>${L('Көмекші', 'Помощник')}</span></button>
     </nav>
-    <div class="who"><span><b>${esc(user.name)}</b><small>${st ? `${esc(st.name)}, ${st.cls}` : esc(teacherById(user.id).subject)}</small></span><button class="link" id="logout">Шығу</button></div>
+    <div class="who"><span><b>${esc(user.name)}</b><small>${st ? `${esc(st.name)}, ${st.cls}` : esc(tr(teacherById(user.id).subject))}</small></span>
+      ${parent ? `<button class="bell" data-bell aria-expanded="false" aria-label="${L('Хабарландырулар', 'Уведомления')}">${icon('bell')}<b class="count" ${news ? '' : 'hidden'}>${news}</b></button>` : ''}
+      ${langButton()}<button class="link" id="logout">${L('Шығу', 'Выйти')}</button></div>
+    <div class="notices" id="notices" hidden></div>
   </header>
   <main class="page ${page}">${body}</main>`;
-  $('#logout').onclick = () => { tab.del('m201user'); botLog = null; botEl.hidden = true; go('#/login'); };
+  $('#logout').onclick = () => { tab.del('m201user'); resetView(); go('#/login'); };
 }
 
-/* ---------- 1-бет: жаңалықтар ---------- */
+/* ---------- Жаңа баға туралы хабарландыру ---------- */
+const myGrades = u => db().grades.filter(g => g.s === u.studentId).sort((a, b) => b.ts - a.ts);
+const newGrades = u => { const seen = db().seen[u.id] || 0; return myGrades(u).filter(g => g.ts > seen); };
+function toggleNotices(show = $('#notices').hidden) {
+  const user = me(), box = $('#notices'), bell = $('[data-bell]');
+  if (!box || !bell) return;
+  box.hidden = !show; bell.setAttribute('aria-expanded', show);
+  if (!show) return;
+  const fresh = new Set(newGrades(user).map(g => g.id)), list = myGrades(user).slice(0, 10);
+  box.innerHTML = `<h2>${L('Жаңа бағалар', 'Новые оценки')}</h2>${list.map(g => `<a href="#/grades" class="${fresh.has(g.id) ? 'fresh' : ''}"><b class="${low(g.score, 10)}">${g.score}<small>/10</small></b><span>${esc(tr(g.subject))}<small>${dayText(g.date)}, ${esc(teacherById(g.t)?.name || '')}</small></span></a>`).join('') || `<p class="empty">${L('Мұғалім жаңа баға қойғанда осында шығады.', 'Когда учитель поставит оценку, она появится здесь.')}</p>`}`;
+  if (fresh.size) change(d => { d.seen[user.id] = Math.max(...list.map(g => g.ts)); });
+  $('.count', bell).hidden = true;
+}
+let toastTimer;
+function toast(text) {
+  $('.toast')?.remove();
+  document.body.insertAdjacentHTML('beforeend', `<div class="toast" role="status">${esc(text)}</div>`);
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => $('.toast')?.remove(), 6000);
+}
+
+/* ---------- Жаңалықтар ---------- */
 let newsFilter = 'all';
 function renderNews(user) {
-  const today = isoOf(Date.now());
+  const today = todayIso();
   const next = HOLIDAYS.find(h => h.from >= today);
   const left = next && Math.round((Date.parse(next.from) - Date.parse(today)) / 864e5);
   const brk = BREAKS.find(b => b.to >= today);
   const list = NEWS.filter(n => newsFilter === 'all' || n.type === newsFilter);
   shell(user, 'news', `
-    <section class="hero"><img src="${SCHOOL.photo}" alt=""><div><p>${SCHOOL.name}</p><h1>Сәлеметсіз бе, ${esc(user.name)}!</h1>
-      ${user.role === 'parent' ? '<a class="btn sun" href="#/grades">Баламның бағалары</a>' : '<a class="btn sun" href="#/messages">Ата-аналардың хаттары</a>'}</div>${SCHOOL.photoIsSample ? '<span class="sample">Үлгі фото</span>' : ''}</section>
-    <h2 class="page-title">Жаңалықтар</h2>
+    <section class="hero"><img src="${SCHOOL.photo}" alt=""><div><p>${tr(SCHOOL.name)}</p><h1>${L('Сәлеметсіз бе', 'Здравствуйте')}, ${esc(user.name)}!</h1>
+      ${user.role === 'parent' ? `<a class="btn sun" href="#/grades">${L('Баламның бағалары', 'Оценки ребёнка')}</a>` : `<a class="btn sun" href="#/journal">${L('Журналды ашу', 'Открыть журнал')}</a>`}</div>${SCHOOL.photoIsSample ? `<span class="sample">${L('Үлгі фото', 'Фото для примера')}</span>` : ''}</section>
+    <h2 class="page-title">${L('Жаңалықтар', 'Новости')}</h2>
     <div class="news-grid">
       <section>
-        <div class="filters" role="group" aria-label="Тақырып бойынша сүзу">
-          ${[['all', 'Барлығы'], ...Object.entries(NEWS_TYPES)].map(([k, l]) => `<button data-f="${k}" aria-pressed="${newsFilter === k}">${l}</button>`).join('')}
+        <div class="filters" role="group" aria-label="${L('Тақырып бойынша сүзу', 'Фильтр по теме')}">
+          ${[['all', L('Барлығы', 'Все')], ...Object.entries(NEWS_TYPES).map(([k, l]) => [k, tr(l)])].map(([k, l]) => `<button data-f="${k}" aria-pressed="${newsFilter === k}">${l}</button>`).join('')}
         </div>
         ${list.map((n, i) => `<article class="news-item ${i ? '' : 'lead'}">${n.img ? `<img src="${n.img}" alt="" ${i ? 'loading="lazy"' : ''}>` : ''}
-          <div><p class="meta"><span class="tag ${n.type}">${NEWS_TYPES[n.type]}</span><time datetime="${n.date}">${dayText(n.date)}</time></p>
-          <h2>${esc(n.title)}</h2><p>${esc(n.text)}</p></div></article>`).join('')}
+          <div><p class="meta"><span class="tag ${n.type}">${tr(NEWS_TYPES[n.type])}</span><time datetime="${n.date}">${dayText(n.date)}</time></p>
+          <h2>${esc(tr(n.title))}</h2><p>${esc(tr(n.text))}</p></div></article>`).join('')}
       </section>
       <aside class="side">
-        ${next ? `<div class="holiday"><p>Келесі мереке</p><h2>${esc(next.name)}</h2><p class="big">${left ? `${left} күн` : 'Бүгін!'}</p><p>${dayText(next.from)}${left ? ' күніне дейін' : ''}</p></div>` : ''}
-        ${brk ? `<div class="panel"><h3>${esc(brk.name)}</h3><p>${dayText(brk.from)} – ${dayText(brk.to)}</p></div>` : ''}
-        <div class="panel"><h3>Қоңырау кестесі</h3><ol class="bells">${BELLS.map(b => `<li>${b}</li>`).join('')}</ol></div>
+        ${next ? `<div class="holiday"><p>${L('Келесі мереке', 'Следующий праздник')}</p><h2>${esc(tr(next.name))}</h2><p class="big">${left ? `${left} ${L('күн', plural(left, 'день', 'дня', 'дней'))}` : L('Бүгін!', 'Сегодня!')}</p><p>${left ? L(`${dayText(next.from)} күніне дейін`, `до ${dayText(next.from)}`) : dayText(next.from)}</p></div>` : ''}
+        ${brk ? `<div class="panel"><h3>${esc(tr(brk.name))}</h3><p>${rangeText(brk)}</p><a href="#/calendar">${L('Күнтізбені ашу', 'Открыть календарь')}</a></div>` : ''}
+        <div class="panel"><h3>${L('Үйірмелер', 'Кружки')}</h3><p>${CLUBS.slice(0, 4).map(c => esc(tr(c.name))).join(', ')}…</p><a href="#/clubs">${L('Күні мен уақыты', 'Дни и время')}</a></div>
+        <div class="panel"><h3>${L('Қоңырау кестесі', 'Расписание звонков')}</h3><ol class="bells">${BELLS.map(b => `<li>${b}</li>`).join('')}</ol></div>
       </aside>
     </div>
-    <p class="note">Прототип: мектеп жаңалықтары, қоңырау кестесі, бағалар, есімдер мен фотолар үлгі ретінде берілген.</p>
-    <details class="note"><summary>Фотолардың авторлары</summary><p>Барлығы <a href="https://creativecommons.org/licenses/by/2.0/">CC BY 2.0</a>, өлшемі кішірейтілген:</p><ul>${PHOTO_CREDITS.map(([t, who, url]) => `<li><a href="${esc(url)}">${esc(t || 'Атауы жоқ')}</a>, ${esc(who)}</li>`).join('')}</ul></details>`);
-  app.querySelectorAll('[data-f]').forEach(b => b.onclick = () => { newsFilter = b.dataset.f; renderNews(user); $(`[data-f="${newsFilter}"]`).focus(); });
+    <p class="note">${L('Прототип: мектеп жаңалықтары, қоңырау кестесі, бағалар, есімдер мен фотолар үлгі ретінде берілген.', 'Прототип: новости школы, расписание звонков, оценки, имена и фотографии приведены для примера.')}</p>
+    <details class="note"><summary>${L('Фотолардың авторлары', 'Авторы фотографий')}</summary><p><a href="https://creativecommons.org/licenses/by/2.0/">CC BY 2.0</a>, ${L('өлшемі кішірейтілген', 'размер уменьшен')}:</p><ul>${PHOTO_CREDITS.map(([t, who, url]) => `<li><a href="${esc(url)}">${esc(t)}</a>, ${esc(who)}</li>`).join('')}</ul></details>`);
+  $$('[data-f]').forEach(b => b.onclick = () => { newsFilter = b.dataset.f; renderNews(user); $(`[data-f="${newsFilter}"]`).focus(); });
 }
 
-/* ---------- 2-бет: үлгерім ---------- */
-let quarter = 2, gradeView = 'subject';
-const WD = ['жексенбі', 'дүйсенбі', 'сейсенбі', 'сәрсенбі', 'бейсенбі', 'жұма', 'сенбі'];
-const weekday = iso => WD[new Date(iso).getUTCDay()];
-const short = iso => `${iso.slice(8)}.${iso.slice(5, 7)}`;
+/* ---------- Үлгерім ---------- */
+let quarter = null, gradeView = 'subject';
 const low = (score, max) => score / max < 0.6 ? 'low' : '';
 const chip = (x, kind) => `<span class="score ${low(x.score, x.max || 10)}" title="${kind}, ${dayText(x.date)}, ${weekday(x.date)}"><b>${x.score}${x.max ? `<small>/${x.max}</small>` : ''}</b><time datetime="${x.date}">${short(x.date)}</time></span>`;
+const seg = (attr, now, items, label) => `<div class="seg" role="group" aria-label="${label}">${items.map(([k, l]) => `<button data-${attr}="${k}" aria-pressed="${now == k}">${l}</button>`).join('')}</div>`;
 
-function gradesBySubject(st) {
-  const cls = CLASSES[st.cls];
+function gradesBySubject(st, rows) {
+  const cls = CLASSES[st.cls], daily = L('Күнделікті', 'Текущие');
+  const cell = (label, html) => `<td data-l="${label}" class="${html ? '' : 'none'}"><span class="scores">${html}</span></td>`;
   return `<table>
-      <thead><tr><th scope="col">Пән</th><th scope="col">Күнделікті балл және күні</th><th scope="col">БЖБ</th><th scope="col">ТЖБ</th><th scope="col">Тоқсан</th></tr></thead>
-      <tbody>${gradesOf(st, quarter).map(r => `<tr>
-        <th scope="row">${esc(r.subject)}<a href="#/messages/${cls.subjects[r.subject]}">${esc(teacherById(cls.subjects[r.subject]).name)}</a></th>
-        <td data-l="Күнделікті"><span class="scores">${r.daily.map(d => chip(d, 'Күнделікті')).join('')}</span></td>
-        <td data-l="БЖБ"><span class="scores">${r.bzhb.map(b => chip(b, 'БЖБ')).join('')}</span></td>
-        <td data-l="ТЖБ"><span class="scores">${chip(r.tzhb, 'ТЖБ')}</span></td>
-        <td class="mark-cell"><b class="mark m${r.mark}">${r.mark}</b></td></tr>`).join('')}</tbody>
+      <thead><tr><th scope="col">${L('Пән', 'Предмет')}</th><th scope="col">${L('Күнделікті балл және күні', 'Текущие баллы и дата')}</th><th scope="col">${tr('БЖБ')}</th><th scope="col">${tr('ТЖБ')}</th><th scope="col">${L('Тоқсан', 'Четверть')}</th></tr></thead>
+      <tbody>${rows.map(r => `<tr>
+        <th scope="row">${esc(tr(r.subject))}<a href="#/messages/${cls.subjects[r.subject]}">${esc(teacherById(cls.subjects[r.subject]).name)}</a></th>
+        ${cell(daily, r.daily.map(d => chip(d, daily)).join(''))}
+        ${cell(tr('БЖБ'), r.bzhb.map(b => chip(b, tr('БЖБ'))).join('')).replace('class="', 'class="exam ')}${cell(tr('ТЖБ'), r.tzhb ? chip(r.tzhb, tr('ТЖБ')) : '').replace('class="', 'class="exam ')}
+        <td class="mark-cell"><b class="mark m${r.mark ?? 0}">${r.mark ?? '–'}</b></td></tr>`).join('')}</tbody>
     </table>`;
 }
-function gradesDiary(st) {
-  return `<div class="diary">${gradesByDay(st, quarter).map(([d, list]) => `<section>
-    <h2><b>${+d.slice(8)}</b> ${MON[+d.slice(5, 7) - 1]}<small>${weekday(d)}</small></h2>
-    <ul>${list.map(x => `<li><span>${esc(x.subject)}${x.kind === 'Күнделікті' ? '' : ` <em>${x.kind}</em>`}</span><b class="${low(x.score, x.max)}">${x.score}<small>/${x.max}</small></b></li>`).join('')}</ul></section>`).join('')}</div>`;
+function gradesDiary(st, extra) {
+  const days = gradesByDay(st, quarter, extra);
+  return days.length ? `<div class="diary">${days.map(([d, list]) => `<section>
+    <h2><b>${+d.slice(8)}</b> ${month(d)}<small>${weekday(d)}</small></h2>
+    <ul>${list.map(x => `<li><span>${esc(tr(x.subject))}${x.kind ? ` <em>${tr(x.kind)}</em>` : ''}</span><b class="${low(x.score, x.max)}">${x.score}<small>/${x.max}</small></b></li>`).join('')}</ul></section>`).join('')}</div>`
+    : `<p class="empty">${L('Бұл тоқсанда баға әлі қойылмаған.', 'В этой четверти оценок пока нет.')}</p>`;
 }
 function renderGrades(user) {
-  const st = studentOf(user), rows = gradesOf(st, quarter), cls = CLASSES[st.cls], photo = photoOf(st);
-  const avg = (rows.reduce((a, r) => a + r.mark, 0) / rows.length).toFixed(1).replace('.', ',');
-  const seg = (attr, now, items, label) => `<div class="seg" role="group" aria-label="${label}">${items.map(([k, l]) => `<button data-${attr}="${k}" aria-pressed="${now == k}">${l}</button>`).join('')}</div>`;
+  const now = quarterAt(todayIso());
+  quarter ||= now;
+  const st = studentOf(user), extra = db().grades, rows = gradesOf(st, quarter, extra), cls = CLASSES[st.cls], photo = photoOf(st);
+  const marks = rows.filter(r => r.mark).map(r => r.mark);
+  const avg = marks.length ? (marks.reduce((a, m) => a + m, 0) / marks.length).toFixed(1).replace('.', ',') : '–';
   shell(user, 'grades', `
     <div class="pupil">${face(st)}
-      <div><h1>${esc(st.name)}</h1><p>${st.cls} сыныбы, жетекшісі ${esc(teacherById(cls.lead).name)}</p>
-        <p class="photo-actions"><label class="link">${photo ? 'Фотоны ауыстыру' : 'Баланың фотосын қосу'}<input type="file" id="photo" accept="image/*"></label>${photo ? '<button class="link" id="photo-del">Өшіру</button>' : ''}</p><p class="error" role="alert"></p></div>
-      <dl class="sum"><div><dt>Орташа баға</dt><dd>${avg}</dd></div><div><dt>«5» алған пәндері</dt><dd>${rows.filter(r => r.mark === 5).length}<small> / ${rows.length}</small></dd></div><div><dt>Босатқан сабағы</dt><dd>${st.missed[quarter - 1]}</dd></div></dl>
+      <div><h1>${esc(st.name)}</h1><p>${L(`${st.cls} сыныбы, жетекшісі`, `${st.cls} класс, руководитель`)} ${esc(teacherById(cls.lead).name)}</p>
+        <p class="photo-actions"><label class="link">${photo ? L('Фотоны ауыстыру', 'Заменить фото') : L('Баланың фотосын қосу', 'Добавить фото ребёнка')}<input type="file" id="photo" accept="image/*"></label>${photo ? `<button class="link" id="photo-del">${L('Өшіру', 'Удалить')}</button>` : ''}</p><p class="error" role="alert"></p></div>
+      <dl class="sum"><div><dt>${L('Орташа баға', 'Средняя оценка')}</dt><dd>${avg}</dd></div><div><dt>${L('«5» алған пәндері', 'Предметы на «5»')}</dt><dd>${marks.filter(m => m === 5).length}<small> / ${rows.length}</small></dd></div><div><dt>${L('Босатқан сабағы', 'Пропуски уроков')}</dt><dd>${st.missed[quarter - 1] ?? 0}</dd></div></dl>
     </div>
-    <div class="switches">${seg('v', gradeView, [['subject', 'Пән бойынша'], ['day', 'Күн бойынша']], 'Көрініс')}${seg('q', quarter, [[1, '1-тоқсан'], [2, '2-тоқсан']], 'Тоқсан')}</div>
-    ${gradeView === 'day' ? gradesDiary(st) : gradesBySubject(st)}
-    <p class="note">Балдың астында қойылған күні тұр. Күнделікті балл 10 балдық шкаламен, тоқсандық баға 5 балдық шкаламен қойылады. БЖБ – бөлім бойынша, ТЖБ – тоқсан бойынша жиынтық бағалау.</p>`);
-  app.querySelectorAll('[data-q]').forEach(b => b.onclick = () => { quarter = +b.dataset.q; renderGrades(user); $(`[data-q="${quarter}"]`).focus(); });
-  app.querySelectorAll('[data-v]').forEach(b => b.onclick = () => { gradeView = b.dataset.v; renderGrades(user); $(`[data-v="${gradeView}"]`).focus(); });
+    <div class="switches">${seg('v', gradeView, [['subject', L('Пән бойынша', 'По предметам')], ['day', L('Күн бойынша', 'По дням')]], L('Көрініс', 'Вид'))}${seg('q', quarter, [1, 2, 3, 4].filter(q => q <= Math.max(2, now)).map(q => [q, L(`${q}-тоқсан`, `${q} четверть`)]), L('Тоқсан', 'Четверть'))}</div>
+    ${gradeView === 'day' ? gradesDiary(st, extra) : gradesBySubject(st, rows)}
+    <p class="note">${L('Балдың астында қойылған күні тұр. Күнделікті балл 10 балдық шкаламен, тоқсандық баға 5 балдық шкаламен қойылады. БЖБ – бөлім бойынша, ТЖБ – тоқсан бойынша жиынтық бағалау.', 'Под баллом указана дата. Текущие баллы ставятся по 10-балльной шкале, четвертная оценка – по 5-балльной. СОР – суммативное оценивание за раздел, СОЧ – за четверть.')}</p>`);
+  $$('[data-q]').forEach(b => b.onclick = () => { quarter = +b.dataset.q; renderGrades(user); $(`[data-q="${quarter}"]`).focus(); });
+  $$('[data-v]').forEach(b => b.onclick = () => { gradeView = b.dataset.v; renderGrades(user); $(`[data-v="${gradeView}"]`).focus(); });
   $('#photo').onchange = async e => {
     const file = e.target.files[0]; if (!file) return;
     try { local.set(photoKey(st), await squarePhoto(file)); renderGrades(user); }
-    catch { $('.pupil .error').textContent = 'Бұл файлды ашу мүмкін болмады. JPG немесе PNG фото таңдаңыз.'; }
+    catch { $('.pupil .error').textContent = L('Бұл файлды ашу мүмкін болмады. JPG немесе PNG фото таңдаңыз.', 'Не удалось открыть файл. Выберите фото JPG или PNG.'); }
   };
   if (photo) $('#photo-del').onclick = () => { local.del(photoKey(st)); renderGrades(user); };
 }
@@ -252,12 +309,121 @@ function avatar(st) {
     ${st.look === 'glasses' ? '<g fill="none" stroke="#17364d" stroke-width="1.8"><circle cx="42" cy="47" r="6"/><circle cx="58" cy="47" r="6"/><path d="M48 47h4"/></g>' : ''}</svg>`;
 }
 
-/* ---------- 3-бет: мұғалімдермен байланыс ---------- */
+
+/* ---------- Сабақ кестесі және үй тапсырмасы ---------- */
+let weekStart = null, shownDay = null;
+const mondayOf = iso => addDays(iso, -((wdOf(iso) + 6) % 7));
+const planTabs = (page, user) => `<div class="seg" role="group" aria-label="${L('Бөлім', 'Раздел')}">${[...(user.role === 'parent' ? [['timetable', L('Сабақтар', 'Уроки')]] : []), ['clubs', L('Үйірмелер', 'Кружки')], ['calendar', L('Күнтізбе', 'Календарь')]].map(([k, l]) => `<a href="#/${k}" ${page === k ? 'aria-current="page"' : ''}>${l}</a>`).join('')}</div>`;
+
+function renderTimetable(user) {
+  const { cls } = studentOf(user), today = todayIso(), hw = db().homework;
+  if (!weekStart) { // келесі сабақ күні бар апта
+    shownDay = lessonDays(cls, null, today, addDays(today, 120))[0] || today;
+    weekStart = mondayOf(shownDay);
+  }
+  const days = [0, 1, 2, 3, 4].map(n => addDays(weekStart, n));
+  if (!days.includes(shownDay)) shownDay = days[0];
+  shell(user, 'timetable', `
+    <div class="page-head"><h1>${L(`${cls} сыныбының кестесі`, `Расписание ${cls} класса`)}</h1>${planTabs('timetable', user)}</div>
+    <div class="pager"><button class="btn" data-w="-7" aria-label="${L('Алдыңғы апта', 'Предыдущая неделя')}">←</button><h2>${rangeText({ from: days[0], to: days[4] })}</h2><button class="btn" data-w="7" aria-label="${L('Келесі апта', 'Следующая неделя')}">→</button></div>
+    <div class="day-tabs" role="group" aria-label="${L('Апта күні', 'День недели')}">${days.map(d => `<button data-d="${d}" aria-pressed="${d === shownDay}">${WD2[lang][wdOf(d)]}<small>${+d.slice(8)}</small></button>`).join('')}</div>
+    <div class="week">${days.map(d => {
+    const off = dayOff(d), list = lessonsOn(cls, d);
+    return `<section class="${d === shownDay ? 'shown' : ''} ${d === today ? 'today' : ''}"><h2><b>${+d.slice(8)}</b> ${month(d)}<small>${d === today ? L('бүгін', 'сегодня') : weekday(d)}</small></h2>
+      ${list.length ? `<ol>${list.map((s, i) => { const h = homeworkOf(cls, s, d, hw, lang === 'ru'); return `<li><time>${BELLS[i].replace('–', '<br>')}</time><div><b>${esc(tr(s))}</b>${h ? `<p>${esc(h)}</p>` : ''}</div></li>`; }).join('')}</ol>` : `<p class="empty">${off ? esc(tr(off.name)) : L('Сабақ жоқ', 'Уроков нет')}</p>`}</section>`;
+  }).join('')}</div>
+    <p class="note">${L('Пәннің астында сол сабаққа дайындайтын үй тапсырмасы тұр. Кесте мен тапсырмалар үлгі ретінде берілген, мұғалім журналда жазғаны осында бірден шығады.', 'Под предметом указано домашнее задание к этому уроку. Расписание и задания приведены для примера; то, что учитель запишет в журнале, сразу появится здесь.')}</p>`);
+  $$('[data-w]').forEach(b => b.onclick = () => { const n = +b.dataset.w; weekStart = addDays(weekStart, n); shownDay = addDays(shownDay, n); renderTimetable(user); $(`[data-w="${n}"]`).focus(); });
+  $$('[data-d]').forEach(b => b.onclick = () => { shownDay = b.dataset.d; renderTimetable(user); $(`[data-d="${shownDay}"]`).focus(); });
+}
+
+/* ---------- Үйірмелер ---------- */
+let clubDay = 'all';
+function renderClubs(user) {
+  const wd = wdOf(todayIso()), list = CLUBS.filter(c => clubDay === 'all' || c.times.some(([d]) => d === +clubDay));
+  shell(user, 'club-page', `
+    <div class="page-head"><h1>${L('Мектеп үйірмелері', 'Школьные кружки')}</h1>${planTabs('clubs', user)}</div>
+    <div class="filters" role="group" aria-label="${L('Күн бойынша сүзу', 'Фильтр по дню')}">${[['all', L('Барлығы', 'Все')], ...[1, 2, 3, 4, 5, 6].map(d => [d, WD2[lang][d]])].map(([k, l]) => `<button data-c="${k}" aria-pressed="${clubDay == k}">${l}</button>`).join('')}</div>
+    <div class="clubs">${list.map(c => `<article><h2>${esc(tr(c.name))}</h2><p>${esc(tr(c.about))}</p>
+      <ul>${c.times.map(([d, t]) => `<li class="${d === wd ? 'on' : ''}"><span>${WD[lang][d]}</span><b>${t}</b></li>`).join('')}</ul>
+      <p>${esc(tr(c.place))}, ${c.grades} ${L('сыныптар', 'классы')}</p></article>`).join('')}</div>
+    <p class="note">${L('Сары түспен бүгінгі апта күні белгіленген. Каникул мен мереке күндері үйірме болмайды. Тізім үлгі ретінде берілген.', 'Жёлтым отмечен сегодняшний день недели. В каникулы и праздники кружков нет. Список приведён для примера.')}</p>`);
+  $$('[data-c]').forEach(b => b.onclick = () => { clubDay = b.dataset.c; renderClubs(user); $(`[data-c="${clubDay}"]`).focus(); });
+}
+
+/* ---------- Күнтізбе ---------- */
+let calMonth = null;
+function renderCalendar(user) {
+  const today = todayIso(); calMonth ||= today.slice(0, 7);
+  const first = `${calMonth}-01`, next = addDays(first, 32).slice(0, 7), last = addDays(`${next}-01`, -1), prev = addDays(first, -1).slice(0, 7);
+  const items = [...HOLIDAYS.map(x => ({ ...x, k: 'holiday' })), ...BREAKS.map(x => ({ ...x, k: 'break' })), ...EVENTS.map(x => ({ ...x, k: 'event' }))]
+    .filter(x => x.from <= last && (x.to || x.from) >= first).sort((a, b) => a.from.localeCompare(b.from));
+  const on = d => items.filter(x => d >= x.from && d <= (x.to || x.from));
+  const kinds = { holiday: L('Мереке', 'Праздник'), break: 'Каникул' + L('', 'ы'), event: L('Іс-шара', 'Событие') };
+  let cells = '';
+  for (let d = mondayOf(first); d <= last || wdOf(d) !== 1; d = addDays(d, 1)) {
+    const l = d.startsWith(calMonth) ? on(d) : [];
+    cells += `<div class="cell ${d.startsWith(calMonth) ? '' : 'out'} ${d === today ? 'today' : ''} ${l.some(x => x.k === 'break') ? 'rest' : ''}"><b>${+d.slice(8)}</b>${l.filter(x => x.k !== 'break').map(x => `<span class="${x.k}">${esc(tr(x.name))}</span>`).join('')}</div>`;
+  }
+  shell(user, 'calendar', `
+    <div class="page-head"><h1>${L('Мектеп күнтізбесі', 'Школьный календарь')}</h1>${planTabs('calendar', user)}</div>
+    <div class="pager"><button class="btn" data-m="${prev}" ${calMonth <= '2026-09' ? 'disabled' : ''} aria-label="${L('Алдыңғы ай', 'Предыдущий месяц')}">←</button><h2>${MON_TITLE[lang][+calMonth.slice(5) - 1]} ${calMonth.slice(0, 4)}</h2><button class="btn" data-m="${next}" ${calMonth >= '2027-12' ? 'disabled' : ''} aria-label="${L('Келесі ай', 'Следующий месяц')}">→</button></div>
+    <div class="cal" aria-hidden="true">${[1, 2, 3, 4, 5, 6, 0].map(n => `<div class="wd">${WD2[lang][n]}</div>`).join('')}${cells}</div>
+    <ul class="agenda">${items.map(x => `<li><time datetime="${x.from}">${rangeText(x)}</time><b>${esc(tr(x.name))}</b><span class="kind ${x.k}">${kinds[x.k]}</span>${x.sample ? `<small>${L('үлгі', 'пример')}</small>` : ''}</li>`).join('') || `<li class="empty">${L('Бұл айда мереке де, іс-шара да жоқ.', 'В этом месяце праздников и событий нет.')}</li>`}</ul>`);
+  $$('[data-m]').forEach(b => b.onclick = () => { const back = b.dataset.m < calMonth; calMonth = b.dataset.m; renderCalendar(user); $$('[data-m]')[back ? 0 : 1].focus(); });
+}
+
+/* ---------- Мұғалімнің журналы ---------- */
+function renderJournal(user, focus) {
+  const combos = Object.entries(CLASSES).flatMap(([cls, c]) => Object.entries(c.subjects).filter(([, t]) => t === user.id).map(([subject]) => ({ cls, subject })));
+  const opts = (list, val = x => x, text = x => x) => list.map(x => `<option value="${esc(val(x))}">${esc(text(x))}</option>`).join('');
+  const comboOpts = combos.map((c, i) => `<option value="${i}">${c.cls}, ${esc(tr(c.subject))}</option>`).join('');
+  const dateLabel = d => `${dayText(d)}, ${weekday(d)}`, today = todayIso(), d = db();
+  const mine = [...d.grades.map(g => ({ ...g, list: 'grades' })), ...d.homework.map(h => ({ ...h, list: 'homework' }))].filter(x => x.t === user.id).sort((a, b) => b.ts - a.ts).slice(0, 15);
+  shell(user, 'journal', `
+    <h1>Журнал</h1>
+    <div class="forms">
+      <form id="g"><h2>${L('Баға қою', 'Поставить оценку')}</h2>
+        <label>${L('Сынып, пән', 'Класс, предмет')}<select name="combo">${comboOpts}</select></label>
+        <label>${L('Оқушы', 'Ученик')}<select name="s"></select></label>
+        <div class="two"><label>${L('Сабақ күні', 'Дата урока')}<select name="date"></select></label><label>${L('Балл', 'Балл')}<select name="score">${opts([10, 9, 8, 7, 6, 5, 4, 3, 2, 1])}</select></label></div>
+        <button class="btn primary">${L('Қою', 'Поставить')}</button></form>
+      <form id="h"><h2>${L('Үй тапсырмасын жазу', 'Записать домашнее задание')}</h2>
+        <label>${L('Сынып, пән', 'Класс, предмет')}<select name="combo">${comboOpts}</select></label>
+        <label>${L('Қай сабаққа', 'К какому уроку')}<select name="date"></select></label>
+        <label>${L('Тапсырма', 'Задание')}<textarea name="text" rows="2" maxlength="300" required></textarea></label>
+        <button class="btn primary">${L('Сақтау', 'Сохранить')}</button></form>
+    </div>
+    <h2 class="page-title">${L('Соңғы жазбаларым', 'Мои последние записи')}</h2>
+    <ul class="agenda">${mine.map(x => `<li><time>${dayText(x.date)}</time><b>${x.list === 'grades' ? `${esc(STUDENTS.find(s => s.id === x.s)?.name || '')}: ${x.score}/10` : esc(x.text)}</b><span>${x.cls}, ${esc(tr(x.subject))}</span><button class="link" data-del="${esc(x.id)}" data-list="${x.list}">${L('Өшіру', 'Удалить')}</button></li>`).join('') || `<li class="empty">${L('Әзірге жазба жоқ.', 'Записей пока нет.')}</li>`}</ul>`);
+  const g = $('#g'), h = $('#h');
+  const fillG = () => { const c = combos[g.combo.value]; g.s.innerHTML = opts(STUDENTS.filter(s => s.cls === c.cls), s => s.id, s => s.name); g.date.innerHTML = opts(lessonDays(c.cls, c.subject, addDays(today, -45), today).slice(-8).reverse(), x => x, dateLabel); $('button', g).disabled = !g.date.value || !g.s.value; };
+  const fillH = () => { const c = combos[h.combo.value]; h.date.innerHTML = opts(lessonDays(c.cls, c.subject, addDays(today, 1), addDays(today, 60)).slice(0, 8), x => x, dateLabel); $('button', h).disabled = !h.date.value; };
+  g.combo.onchange = fillG; h.combo.onchange = fillH;
+  // Сақтағаннан кейін сынып пен күн сол қалпында қалады
+  if (focus) { const f = $(`#${focus.id}`); f.combo.value = focus.combo; }
+  fillG(); fillH();
+  if (focus) { const f = $(`#${focus.id}`); f.date.value = focus.date; if (focus.s) f.s.value = focus.s; $('button', f).focus(); }
+  g.onsubmit = e => {
+    e.preventDefault(); const c = combos[g.combo.value], v = { id: 'g', combo: g.combo.value, date: g.date.value, s: g.s.value };
+    change(d => d.grades.push({ id: uid(), t: user.id, s: v.s, ...c, date: v.date, score: +g.score.value, ts: Date.now() }));
+    renderJournal(user, v); toast(L('Баға қойылды, ата-анаға хабарландыру барады.', 'Оценка поставлена, родитель увидит уведомление.'));
+  };
+  h.onsubmit = e => {
+    e.preventDefault(); const text = h.text.value.trim(); if (!text) return h.text.focus();
+    const v = { id: 'h', combo: h.combo.value, date: h.date.value };
+    change(d => d.homework.push({ id: uid(), t: user.id, ...combos[v.combo], date: v.date, text, ts: Date.now() }));
+    renderJournal(user, v); toast(L('Үй тапсырмасы сақталды.', 'Домашнее задание сохранено.'));
+  };
+  $$('[data-del]').forEach(b => b.onclick = () => { change(d => { d[b.dataset.list] = d[b.dataset.list].filter(x => x.id !== b.dataset.del); }); renderJournal(user); });
+}
+
+/* ---------- Мұғалімдермен байланыс ---------- */
 function contacts(user) {
   if (user.role === 'parent') {
     const c = CLASSES[studentOf(user).cls], by = new Map([[c.lead, []]]);
     for (const [s, t] of Object.entries(c.subjects)) by.set(t, [...(by.get(t) || []), s]);
-    return [...by].map(([t, subs]) => ({ id: t, p: user.id, t, name: teacherById(t).name, sub: subs.join(', '), lead: t === c.lead }));
+    return [...by].map(([t, subs]) => ({ id: t, p: user.id, t, name: teacherById(t).name, sub: subs.map(tr).join(', '), lead: t === c.lead }));
   }
   return db().users.filter(u => { const c = CLASSES[studentOf(u)?.cls]; return c && (c.lead === user.id || Object.values(c.subjects).includes(user.id)); })
     .map(u => ({ id: u.id, p: u.id, t: user.id, name: u.name, sub: `${studentOf(u).name}, ${studentOf(u).cls}`, lead: false }));
@@ -273,16 +439,16 @@ function contactList(user, active) {
     const last = thread(c).at(-1), n = unreadIn(user, c);
     return `<a href="#/messages/${c.id}" class="${c.lead ? 'is-lead' : ''}" ${active === c.id ? 'aria-current="true"' : ''}>
       <span class="ava" aria-hidden="true">${esc(c.name.split(' ').map(x => x[0]).join('').slice(0, 2))}</span>
-      <span class="ct"><b>${esc(c.name)}</b><small>${c.lead ? '<em>Сынып жетекшісі</em> ' : ''}${esc(c.sub)}</small>${last ? `<small class="last">${esc(last.text)}</small>` : ''}</span>
+      <span class="ct"><b>${esc(c.name)}</b><small>${c.lead ? `<em>${L('Сынып жетекшісі', 'Классный руководитель')}</em> ` : ''}${esc(c.sub)}</small>${last ? `<small class="last">${esc(last.text)}</small>` : ''}</span>
       ${n ? `<b class="count">${n}</b>` : ''}</a>`;
-  }).join('') || '<p class="empty">Тіркелген ата-ана әзірге жоқ.</p>';
+  }).join('') || `<p class="empty">${L('Тіркелген ата-ана әзірге жоқ.', 'Зарегистрированных родителей пока нет.')}</p>`;
 }
 function messageList(user, c) {
   let prev = '';
   return thread(c).map(m => {
     const d = isoOf(m.ts), sep = d !== prev ? `<p class="date">${dayText(d)}</p>` : ''; prev = d;
     return `${sep}<div class="msg ${m.from === side(user) ? 'mine' : ''}"><p>${esc(m.text)}</p><time>${clock(m.ts)}</time></div>`;
-  }).join('') || '<p class="empty">Әзірге хат жоқ. Бірінші болып жазыңыз.</p>';
+  }).join('') || `<p class="empty">${L('Әзірге хат жоқ. Бірінші болып жазыңыз.', 'Сообщений пока нет. Напишите первым.')}</p>`;
 }
 function markRead(user, c) { if (unreadIn(user, c)) change(d => { d.read[readKey(user, c)] = Math.max(...d.messages.filter(m => m.p === c.p && m.t === c.t).map(m => m.ts)); }); }
 
@@ -291,13 +457,13 @@ function renderMessages(user, id) {
   if (c) markRead(user, c);
   shell(user, 'messages', `
     <div class="chat ${c ? 'has-thread' : ''}">
-      <section class="contacts"><h1>${user.role === 'parent' ? 'Мұғалімдер' : 'Ата-аналар'}</h1><p class="hours"></p><div id="contacts">${contactList(user, id)}</div></section>
+      <section class="contacts"><h1>${user.role === 'parent' ? L('Мұғалімдер', 'Учителя') : L('Ата-аналар', 'Родители')}</h1><p class="hours"></p><div id="contacts">${contactList(user, id)}</div></section>
       <section class="thread">${c ? `
-        <header><a class="back" href="#/messages" aria-label="Тізімге қайту">←</a><div><h2>${esc(c.name)}</h2><small>${c.lead ? 'Сынып жетекшісі, ' : ''}${esc(c.sub)}</small></div></header>
+        <header><a class="back" href="#/messages" aria-label="${L('Тізімге қайту', 'Назад к списку')}">←</a><div><h2>${esc(c.name)}</h2><small>${c.lead ? L('Сынып жетекшісі, ', 'Классный руководитель, ') : ''}${esc(c.sub)}</small></div></header>
         <div id="msgs" aria-live="polite">${messageList(user, c)}</div>
-        <form id="send"><p class="closed">Хат жіберу 08:00–18:00 аралығында ашық.</p>
-          <textarea name="text" rows="1" maxlength="1000" aria-label="Хат мәтіні" placeholder="Хат жазыңыз"></textarea><button class="btn primary">Жіберу</button></form>`
-      : `<p class="empty">Жазысу үшін тізімнен ${user.role === 'parent' ? 'мұғалімді' : 'ата-ананы'} таңдаңыз.</p>`}</section>
+        <form id="send"><p class="closed">${L('Хат жіберу 08:00–18:00 аралығында ашық.', 'Отправка открыта с 08:00 до 18:00.')}</p>
+          <textarea name="text" rows="1" maxlength="1000" aria-label="${L('Хат мәтіні', 'Текст сообщения')}" placeholder="${L('Хат жазыңыз', 'Напишите сообщение')}"></textarea><button class="btn primary">${L('Жіберу', 'Отправить')}</button></form>`
+      : `<p class="empty">${L(`Жазысу үшін тізімнен ${user.role === 'parent' ? 'мұғалімді' : 'ата-ананы'} таңдаңыз.`, `Выберите ${user.role === 'parent' ? 'учителя' : 'родителя'} из списка.`)}</p>`}</section>
     </div>`);
   updateHours();
   if (!c) return;
@@ -316,7 +482,7 @@ function renderMessages(user, id) {
 }
 function updateHours() {
   const open = isOpen(), h = $('.hours'), f = $('#send');
-  if (h) { h.textContent = open ? 'Қазір байланыс ашық, 18:00-ге дейін' : 'Қазір байланыс жабық. 08:00–18:00 аралығында жазыңыз'; h.classList.toggle('open', open); }
+  if (h) { h.textContent = open ? L('Қазір байланыс ашық, 18:00-ге дейін', 'Связь открыта до 18:00') : L('Қазір байланыс жабық. 08:00–18:00 аралығында жазыңыз', 'Связь закрыта. Пишите с 08:00 до 18:00'); h.classList.toggle('open', open); }
   if (f) { f.classList.toggle('off', !open); f.elements.text.disabled = !open; $('button', f).disabled = !open; }
 }
 // Жаңа хат келгенде жазып жатқан мәтінге тимей, тек тізімдерді жаңартады
@@ -334,18 +500,19 @@ function refresh() {
 
 /* ---------- Чат-көмекші ---------- */
 let botLog = null;
-const BOT_TIPS = ['Ертең қандай сабақ бар?', 'Каникул қашан?', 'Баламның бағасы қандай?', 'Сынып жетекшісі кім?'];
 function openBot() {
-  botLog ||= [{ from: 'b', text: 'Сәлеметсіз бе! Мен мектеп көмекшісімін. Мектеп пен сабақ туралы сұраңыз.' }];
-  const tips = me()?.role === 'parent' ? BOT_TIPS : ['Каникул қашан?', 'Қоңырау кестесі', 'Қалай тіркелемін?', 'Келесі мереке қашан?'];
+  botLog ||= [{ from: 'b', text: L('Сәлеметсіз бе! Мен мектеп көмекшісімін. Мектеп пен сабақ туралы сұраңыз.', 'Здравствуйте! Я школьный помощник. Спросите о школе и уроках.') }];
+  const tips = me()?.role === 'parent' 
+    ? L(['Ертең қандай сабақ бар?', 'Үй тапсырмасы қандай?', 'Баламның бағасы қандай?', 'Каникул қашан?'], ['Какие уроки завтра?', 'Что задали на дом?', 'Какие оценки у ребёнка?', 'Когда каникулы?'])
+    : L(['Каникул қашан?', 'Қоңырау кестесі', 'Қалай тіркелемін?', 'Келесі мереке қашан?'], ['Когда каникулы?', 'Расписание звонков', 'Как зарегистрироваться?', 'Когда следующий праздник?']);
   botEl.hidden = false;
-  botEl.innerHTML = `<header><h2>Чат-көмекші</h2><button class="x" aria-label="Жабу">×</button></header>
+  botEl.innerHTML = `<header><h2>${L('Чат-көмекші', 'Чат-помощник')}</h2><button class="x" aria-label="${L('Жабу', 'Закрыть')}">×</button></header>
     <div class="log" aria-live="polite"></div>
     <div class="tips">${tips.map(t => `<button>${t}</button>`).join('')}</div>
-    <form><input name="q" aria-label="Сұрағыңыз" placeholder="Мектеп туралы сұраңыз" autocomplete="off" maxlength="300"><button class="btn primary">Сұрау</button></form>`;
+    <form><input name="q" aria-label="${L('Сұрағыңыз', 'Ваш вопрос')}" placeholder="${L('Мектеп туралы сұраңыз', 'Спросите о школе')}" autocomplete="off" maxlength="300"><button class="btn primary">${L('Сұрау', 'Спросить')}</button></form>`;
   const log = $('.log', botEl), form = $('form', botEl);
   const draw = () => { log.innerHTML = botLog.map(m => `<div class="msg ${m.from === 'u' ? 'mine' : ''}"><p>${esc(m.text)}</p></div>`).join(''); log.scrollTop = 1e9; };
-  const ask = q => { botLog.push({ from: 'u', text: q }, { from: 'b', text: Bot.reply(q, { student: studentOf(me()), now: Date.now() }) }); draw(); };
+  const ask = q => { botLog.push({ from: 'u', text: q }, { from: 'b', text: Bot.reply(q, { student: studentOf(me()), now: Date.now(), lang, grades: db().grades, homework: db().homework }) }); draw(); };
   form.onsubmit = e => { e.preventDefault(); const q = form.elements.q.value.trim(); if (q) { form.reset(); ask(q); } };
   botEl.querySelectorAll('.tips button').forEach(b => b.onclick = () => ask(b.textContent));
   $('.x', botEl).onclick = closeBot;
@@ -353,17 +520,43 @@ function openBot() {
 }
 function closeBot() { botEl.hidden = true; $('[data-bot]')?.focus(); }
 
+
 /* ---------- Бағыттау ---------- */
 function render() {
   const user = me(), [, page, id] = location.hash.split('/');
   if (!user) return renderAuth(page);
-  if (page === 'grades' && user.role === 'parent') renderGrades(user);
+  const parent = user.role === 'parent';
+  if (page === 'grades' && parent) renderGrades(user);
+  else if (page === 'timetable' && parent) renderTimetable(user);
+  else if (page === 'journal' && !parent) renderJournal(user);
+  else if (page === 'clubs') renderClubs(user);
+  else if (page === 'calendar') renderCalendar(user);
   else if (page === 'messages') renderMessages(user, id);
   else renderNews(user);
 }
 addEventListener('hashchange', () => { if (innerWidth < 900) botEl.hidden = true; render(); scrollTo(0, 0); });
-addEventListener('storage', refresh);
-document.addEventListener('click', e => { if (e.target.closest('[data-bot]')) botEl.hidden ? openBot() : closeBot(); });
-document.addEventListener('keydown', e => { if (e.key === 'Escape' && !botEl.hidden) closeBot(); });
+// Басқа қойындыда дерек өзгергенде
+addEventListener('storage', e => {
+  if (e.key !== 'mektep201') return;
+  const user = me(); if (!user) return;
+  refresh();
+  if (user.role !== 'parent') return;
+  let old = []; try { old = JSON.parse(e.oldValue)?.grades || DEMO_GRADES; } catch { /* бос */ }
+  const known = new Set(old.map(g => g.id)), added = myGrades(user).find(g => !known.has(g.id));
+  if (added) toast(`${L('Жаңа баға', 'Новая оценка')}: ${tr(added.subject)}, ${added.score}/10`);
+  const page = location.hash.split('/')[1];
+  if (page === 'grades' || page === 'timetable') { const y = scrollY; render(); scrollTo(0, y); }
+  const n = newGrades(user).length, b = $('.bell .count'); b.textContent = n; b.hidden = !n;
+});
+document.addEventListener('click', e => {
+  if (e.target.closest('[data-bot]')) botEl.hidden ? openBot() : closeBot();
+  else if (e.target.closest('[data-lang]')) switchLang();
+  if (e.target.closest('[data-bell]')) toggleNotices();
+  else if ($('#notices') && !$('#notices').hidden && (!e.target.closest('#notices') || e.target.closest('#notices a'))) toggleNotices(false);
+});
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Escape') return;
+  if ($('#notices') && !$('#notices').hidden) { toggleNotices(false); $('[data-bell]').focus(); } else if (!botEl.hidden) closeBot();
+});
 setInterval(updateHours, 10000);
 render();
