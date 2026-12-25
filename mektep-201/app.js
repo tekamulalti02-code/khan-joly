@@ -207,7 +207,7 @@ function renderNews(user) {
   const list = NEWS.filter(n => newsFilter === 'all' || n.type === newsFilter);
   shell(user, 'news', `
     <section class="hero"><img src="${SCHOOL.photo}" alt=""><div><p>${tr(SCHOOL.name)}</p><h1>${L('Сәлеметсіз бе', 'Здравствуйте')}, ${esc(user.name)}!</h1>
-      ${user.role === 'parent' ? `<a class="btn sun" href="#/grades">${L('Баламның бағалары', 'Оценки ребёнка')}</a>` : `<a class="btn sun" href="#/journal">${L('Журналды ашу', 'Открыть журнал')}</a>`}</div>${SCHOOL.photoIsSample ? `<span class="sample">${L('Үлгі фото', 'Фото для примера')}</span>` : ''}</section>
+      ${user.role === 'parent' ? `<a class="btn sun" href="#/grades">${L('Баламның бағалары', 'Оценки ребёнка')}</a>` : `<a class="btn sun" href="#/journal">${L('Журналды ашу', 'Открыть журнал')}</a>`}</div>${SCHOOL.photoCredit ? `<span class="sample">Фото: ${esc(SCHOOL.photoCredit)}</span>` : ''}</section>
     <h2 class="page-title">${L('Жаңалықтар', 'Новости')}</h2>
     <div class="news-grid">
       <section>
